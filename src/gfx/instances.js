@@ -43,7 +43,7 @@ export function createHullMaterial() {
           roughAdd = (batch - 0.5) * 0.12 + (grime.b - 0.5) * 0.3 + seam * 0.3;
           relief = -seam * 0.35;
         } else if (vSurface.z < 1.5) {
-          float zoom = vSurface.z > 1.2 ? 0.3 : 1.0; // cliffs carry a larger pattern than boulders
+          float zoom = vSurface.z > 1.2 ? 0.3 : vSurface.z > 1.05 ? 2.2 : 1.0; // cliffs carry a larger pattern than boulders
           vec4 big = around(0.013 * zoom), fine = around(0.05 * zoom);
           float h = big.b * 0.6 + fine.b * 0.4;
           diffuseColor.rgb *= (0.5 + 0.9 * h) * (1.0 - 0.45 * big.a);

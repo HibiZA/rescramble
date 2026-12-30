@@ -7,8 +7,9 @@ import * as THREE from 'three';
 import { inView } from './instances.js';
 import { detailTexture } from './detail.js';
 
-export const FX = { GLOW: 0, DARK: 1, RING: 2, BEAM: 3, HEX: 4, RETICLE: 5, SHIELD: 6, FLAME: 7, PORTAL: 8, FIRE: 9, SMOKE: 10 };
+export const FX = { GLOW: 0, DARK: 1, RING: 2, BEAM: 3, HEX: 4, RETICLE: 5, SHIELD: 6, FLAME: 7, PORTAL: 8, FIRE: 9, SMOKE: 10, SHADOW: 11 };
 const MAX = 6000;
+const BLACK = new THREE.Color(0);
 
 const vertexShader = /* glsl */`
   attribute vec3 iPos; attribute vec3 iEnd; attribute vec3 iShape; attribute vec3 iColor; attribute vec4 iData;
@@ -30,6 +31,12 @@ const vertexShader = /* glsl */`
       at += side / max(length(side), 0.001) * position.x * iShape.x * unit;
       vSize = vec2(iShape.x, distance(iPos, iEnd));
       gl_Position = projectionMatrix * vec4(at, 1.0);
+    } else if (type == 11) {
+      // Shadow lying on the ground from iPos to iEnd, pulled toward the eye so bumps do not swallow it
+      vec3 along = iEnd - iPos, side = normalize(cross(along, vec3(0.0, 1.0, 0.0)));
+      vec4 at = modelViewMatrix * vec4(mix(iPos, iEnd, position.y + 0.5) + side * position.x * iShape.x, 1.0);
+      at.xyz *= 0.965;
+      gl_Position = projectionMatrix * at;
     } else {
       vec4 at = modelViewMatrix * vec4(iPos, 1.0);
       at.xy += p * unit; // always faces the camera
@@ -103,6 +110,10 @@ const fragmentShader = /* glsl */`
       a = smoothstep(0.02, 0.5, shape) * smoothstep(1.0, 0.45, age) * smoothstep(0.0, 0.18, age);
       col = vColor * (0.55 + 0.7 * smoothstep(-0.8, 0.9, vUv.y + (n.g - 0.5) * 2.2)) * (0.5 + body);
       cover = a;
+    } else if (type == 11) {               // shadow, seed 1 = pointed like a conifer, 0 = round
+      float t = vUv.y * 0.5 + 0.5, wide = mix(sqrt(max(0.0, 1.0 - vUv.y * vUv.y)), (1.0 - t) * smoothstep(0.0, 0.1, t), seed);
+      float ragged = texture2D(uDetail, vUv * vec2(0.13, 0.4) + age).b - 0.5;
+      cover = smoothstep(0.0, 0.12 + t * 0.3, wide - abs(vUv.x) + ragged * 0.35 * seed); a = cover; col = vColor * 0.04;
     } else {                               // spawner portal
       float ang = atan(vUv.y, vUv.x);
       float n = fbm(vec2(ang * 1.4 + r * 5.0 - uTime * 1.5, r * 3.0 + uTime * 0.7));
@@ -165,6 +176,12 @@ export class EffectLayer {
     this.shape.setXYZ(i, width, 0, 0);
     this.color.setXYZ(i, color.r, color.g, color.b);
     this.data.setXYZW(i, type, 0, seed, power);
+  }
+  // On the ground, from the foot of something to the tip of its shadow
+  shadow(foot, tip, width, power, pointed, variety) {
+    if (this.n >= MAX) return;
+    this.segment(FX.SHADOW, foot, tip, width, BLACK, power, pointed);
+    this.data.setY(this.n - 1, variety);
   }
   beam(tail, head, width, color, power = 1) { this.segment(FX.BEAM, tail, head, width, color, power); }
 

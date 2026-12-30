@@ -231,15 +231,21 @@ export class GameScene {
   // ── Scenery ──
   drawScenery(dt) {
     const { fx, models, terrain } = this, { palette, rock } = terrain;
+    const straw = _straw.copy(palette.plant).lerp(palette.high, 0.45);
     const SLOT = 74, first = Math.floor((terrain.scroll - 200) / SLOT), last = Math.floor((terrain.scroll + 3500) / SLOT);
     for (const slot of this.props.keys()) if (slot < first || slot > last) this.props.delete(slot);
     for (let slot = first; slot <= last; slot++) {
       let list = this.props.get(slot);
       if (!list) this.props.set(slot, list = this.plant(slot, SLOT));
       for (const p of list) {
-        const accent = p.tint === 'mid' ? rock : palette[p.tint];
+        if (p.cover && terrain.scroll - p.s < -1250) continue; // too small to see from there
+        const accent = p.tint === 'mid' ? rock : p.tint === 'straw' ? straw : palette[p.tint];
         const z = terrain.scroll - p.s, far = p.lod && z < -760 / Math.max(0.7, p.scale) - 160;
         models.draw(far ? p.lod : p.model, p.x, p.y, z, { ry: p.ry, scale: p.scale, sy: p.sy, accent });
+        if (p.shadow && z < 160) {
+          const fade = p.lit * clamp(1 - (-z - 900) / 1300, 0, 1);
+          if (fade > 0.02) fx.shadow({ x: p.x, y: p.y + 5, z }, { x: p.x + p.shadow.x, y: p.shadow.y, z: z + p.shadow.z }, p.shadow.wide, 0.62 * fade, p.shadow.pointed, p.ry);
+        }
       }
     }
   }
@@ -288,6 +294,16 @@ export class GameScene {
     }
   }
 
+  // Where the shadow of something this tall ends on the ground
+  shade(p, height, wide, pointed) {
+    const k = height / SUN.y, x = -SUN.x * k, z = -SUN.z * k, { terrain } = this;
+    // A flat shape cannot follow a cliff: only cast where the ground is fairly even
+    const y0 = terrain.heightAt(p.x, p.s), y1 = terrain.heightAt(p.x + x / 2, p.s - z / 2), y2 = terrain.heightAt(p.x + x, p.s - z), length = Math.hypot(x, z);
+    if (Math.abs(y2 - y0) > length * 0.3 || Math.abs(y1 - (y0 + y2) / 2) > 5 + length * 0.05) return;
+    p.shadow = { x, z, y: this.terrain.heightAt(p.x + x, p.s - z) + 3, wide, pointed };
+    p.lit = this.terrain.sunAt(p.x, p.s);
+  }
+
   // Scenery for one stretch of canyon. Nothing tall ever stands in the flight corridor.
   plant(slot, SLOT) {
     const { terrain } = this;
@@ -303,8 +319,25 @@ export class GameScene {
       const plantLike = kind !== 'boulder';
       add(kind, x, s, (inside ? 0.55 + rnd() * 0.5 : 0.9 + rnd() * 1.3), plantLike ? 'plant' : 'mid', inside ? 0.9 : 1);
     }
+    for (const p of list) {
+      const tall = SHADOWS[p.model];
+      if (tall) this.shade(p, tall[0] * p.scale * p.sy, tall[1] * p.scale, tall[2]);
+    }
+    // Ground cover in loose drifts, never in the river
+    const [first, second] = GROUND_COVER[terrain.biome];
+    for (let i = 0; i < 15; i++) {
+      const s = (slot + rnd()) * SLOT, x = (rnd() * 2 - 1) * (rnd() < 0.7 ? 260 : 480), kind = rnd(), model = kind < 0.45 ? 'stones' : kind < 0.8 ? first : second;
+      const slope = Math.hypot(terrain.heightAt(x + 7, s) - terrain.heightAt(x - 7, s), terrain.heightAt(x, s + 7) - terrain.heightAt(x, s - 7)) / 14;
+      if (terrain.heightAt(x, s) < -104 || slope > 0.55) continue; // not in the river, not on a bank
+      add(model, x, s, 0.7 + rnd() * 0.9, model === 'stones' ? 'mid' : model === 'grass' ? 'plant' : 'straw', 1, 1);
+      list[list.length - 1].cover = true;
+    }
     if (rnd() < 0.2) add('spire', (rnd() < 0.5 ? -1 : 1) * (330 + rnd() * 90), (slot + 0.5) * SLOT, 1.5 + rnd() * 1.3, 'mid', 1.1, 10);
-    if (slot % 9 === 4) add('tower', (rnd() < 0.5 ? -1 : 1) * (318 + rnd() * 50), (slot + 0.5) * SLOT, 1.2, 'river', 1, 10);
+    if (slot % 9 === 4) {
+      add('tower', (rnd() < 0.5 ? -1 : 1) * (318 + rnd() * 50), (slot + 0.5) * SLOT, 1.2, 'river', 1, 10);
+      const t = list[list.length - 1];
+      return list.filter(p => p === t || Math.hypot(p.x - t.x, p.s - t.s) > 48); // cleared ground around it
+    }
     if (slot % 38 === 20) list.push({ model: 'arch', x: 0, y: 0, s: (slot + 0.5) * SLOT, scale: 1, tint: 'mid', sy: 1, ry: 0 });
     if (slot % 38 === 1) list.push({ model: 'gate', x: 0, y: 0, s: (slot + 0.5) * SLOT, scale: 1, tint: 'river', sy: 1, ry: 0 });
     return list;
@@ -713,4 +746,8 @@ export class GameScene {
 }
 
 const LIGHTER = new Set(['pine', 'deadTree', 'crystal', 'boulder', 'small', 'medium', 'big', 'kamikaze', 'mine']);
+// Height, width and whether the shadow comes to a point
+const SHADOWS = { pine: [46, 26, 1], deadTree: [36, 12, 1], crystal: [36, 24, 1], boulder: [13, 30, 0] };
+const GROUND_COVER = [['scrub', 'grass'], ['scrub', 'stones'], ['stones', 'scrub'], ['grass', 'grass']];
+const _straw = new THREE.Color();
 const BIOME_PROPS = [['pine', 'boulder'], ['pine', 'crystal'], ['deadTree', 'boulder'], ['crystal', 'crystal']];

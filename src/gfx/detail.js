@@ -49,6 +49,10 @@ function build() {
       data[o + 3] = crack * 255;
     }
   }
+  return finish(data);
+}
+
+function finish(data) {
   const t = new THREE.DataTexture(data, SIZE, SIZE, THREE.RGBAFormat);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.magFilter = THREE.LinearFilter;
@@ -59,5 +63,42 @@ function build() {
   return t;
 }
 
+// Loose ground: stones of three sizes bedded in grit
+// r, g: slope   b: tone, different for every stone   a: stone (1) or grit (0)
+function buildGround() {
+  let seed = 4711;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const height = new Float32Array(SIZE * SIZE), tone = new Float32Array(SIZE * SIZE), stone = new Float32Array(SIZE * SIZE);
+  for (let i = 0; i < height.length; i++) { height[i] = rnd() * 0.05; tone[i] = 0.42 + rnd() * 0.16; }
+  for (const [cells, share, tall] of [[52, 0.6, 0.16], [24, 0.42, 0.34], [9, 0.3, 0.8]]) {
+    const px = SIZE / cells;
+    for (let cy = 0; cy < cells; cy++) for (let cx = 0; cx < cells; cx++) {
+      if (rnd() > share) { rnd(); continue; }
+      // A lumpy, slightly flattened stone somewhere in its cell
+      const x0 = (cx + 0.2 + rnd() * 0.6) * px, y0 = (cy + 0.2 + rnd() * 0.6) * px, r = px * (0.24 + rnd() * 0.24), turn = rnd() * 3.14, long = 0.65 + rnd() * 0.35, shade = 0.2 + rnd() * 0.8, p1 = rnd() * 6.3, p2 = rnd() * 6.3;
+      const c = Math.cos(turn), s = Math.sin(turn), R = Math.ceil(r * 1.4);
+      for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) {
+        const u = (x * c + y * s) / r, v = (y * c - x * s) / (r * long), a = Math.atan2(v, u);
+        const d = Math.hypot(u, v) * (1 + 0.11 * Math.sin(a * 3 + p1) + 0.07 * Math.sin(a * 5 + p2));
+        if (d >= 1) continue;
+        const o = ((Math.floor(y0 + y) + SIZE) % SIZE) * SIZE + (Math.floor(x0 + x) + SIZE) % SIZE, h = tall * Math.pow(1 - d * d, 0.42);
+        if (h > height[o]) { height[o] = h + (rnd() - 0.5) * 0.025; tone[o] = shade + (rnd() - 0.5) * 0.12; stone[o] = Math.min(1, (1 - d) * 7); }
+      }
+    }
+  }
+  const data = new Uint8Array(SIZE * SIZE * 4), at = (x, y) => height[((y + SIZE) % SIZE) * SIZE + (x + SIZE) % SIZE], byte = (v) => Math.max(0, Math.min(255, v));
+  for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
+    const o = y * SIZE + x;
+    data[o * 4] = byte(127.5 + (at(x + 1, y) - at(x - 1, y)) * 420);
+    data[o * 4 + 1] = byte(127.5 + (at(x, y + 1) - at(x, y - 1)) * 420);
+    data[o * 4 + 2] = byte(tone[o] * 255);
+    data[o * 4 + 3] = byte(stone[o] * 255);
+  }
+  return finish(data);
+}
+
 let texture = null;
 export const detailTexture = () => texture || (texture = build());
+
+let ground = null;
+export const groundTexture = () => ground || (ground = buildGround());

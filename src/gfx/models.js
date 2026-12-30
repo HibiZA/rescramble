@@ -610,12 +610,40 @@ function boulder(detail = 9) {
   }
   return m.build();
 }
+// ── Ground cover ── small things that only show up close
+function stones() {
+  const m = new Model();
+  for (let i = 0; i < 9; i++) {
+    const r = 1 + Math.pow(hash3(i, 3, 1), 2) * 3.4, a = hash3(i, 5, 2) * 6.3, d = 2 + hash3(i, 7, 3) * 15;
+    m.add(rockGeometry(r, 20 + i, 0.9, 3), { ...ROCK, at: [Math.cos(a) * d, r * 0.3, Math.sin(a) * d], rot: [i, i * 2, 0], shade: (x, y) => 0.55 + 0.55 * Math.min(1, Math.max(0, y / 3)) });
+  }
+  return m.build();
+}
+// Clump of blades, each a bent, tapering strip
+function tuft(count, height, spread, thick) {
+  const m = new Model(), pos = [];
+  for (let i = 0; i < count; i++) {
+    const a = i * 2.4, k = hash3(i, 1, 9), h = height * (0.55 + k * 0.6), lean = spread * (0.25 + hash3(i, 2, 9)), d = 0.4 + hash3(i, 3, 9) * 1.6;
+    const c = Math.cos(a), s = Math.sin(a), at = (t) => [c * (d + lean * t * t), h * (t - 0.22 * t * t * (lean / height)), s * (d + lean * t * t)];
+    for (let q = 0; q < 3; q++) {
+      const p0 = at(q / 3), p1 = at((q + 1) / 3), w0 = thick * (1 - q / 3), w1 = thick * (1 - (q + 1) / 3);
+      const A = [p0[0] - s * w0, p0[1], p0[2] + c * w0], B = [p0[0] + s * w0, p0[1], p0[2] - c * w0], C = [p1[0] - s * w1, p1[1], p1[2] + c * w1], D = [p1[0] + s * w1, p1[1], p1[2] - c * w1];
+      for (const tri of [[A, B, C], [B, D, C], [A, C, B], [B, C, D]]) for (const p of tri) pos.push(...p); // both sides
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return m.add(g, { accent: 1, rough: 0.85, kind: 3, shade: (x, y) => 0.35 + 0.85 * Math.min(1, Math.max(0, y / height)) }).build();
+}
+const grass = () => tuft(26, 9, 5, 0.36);
+const scrub = () => tuft(38, 7, 9, 0.24);
+
 function spire() { // tall eroded column, layered like the cliffs
   const g = turned([[24, -30], [22, 0], [15, 24], [17, 34], [13, 52], [16, 70], [18, 80], [14, 92], [6, 101], [0.01, 104]].flatMap(([r, y], i, all) => {
     const next = all[i + 1]; if (!next) return [[r, y]];
     return Array.from({ length: 5 }, (_, k) => [r + (next[0] - r) * k / 5, y + (next[1] - y) * k / 5]);
   }), 44);
-  return new Model().add(erode(g, 11, 0.055, (v, o) => o.set(v.x, 0, v.z), 4), { ...ROCK, shade: (x, y) => 0.62 + 0.4 * Math.min(1, Math.max(0, (y + 10) / 40)) }).build();
+  return new Model().add(erode(g, 11, 0.055, (v, o) => o.set(v.x, 0, v.z), 4), { ...ROCK, kind: 1.1, shade: (x, y) => 0.62 + 0.4 * Math.min(1, Math.max(0, (y + 10) / 40)) }).build();
 }
 function arch() { // rock bridge across the canyon, clear of the flight corridor
   const g = new THREE.TorusGeometry(455, 58, 34, 150, Math.PI * 1.16), p = g.attributes.position, v = new THREE.Vector3();
@@ -758,6 +786,7 @@ export const MODELS = {
   asteroid: [asteroid, 16], satellite: [satellite, 12], wreckage: [wreckage, 12],
   pine: [pine, 160], pineFar: [pineFar, 500], deadTree: [deadTree, 160], deadTreeFar: [deadTreeFar, 500],
   crystal: [() => crystal(1), 160], crystalFar: [() => crystal(0), 500], boulder: [() => boulder(9), 160], boulderFar: [() => boulder(0), 500],
+  stones: [stones, 400], grass: [grass, 400], scrub: [scrub, 400],
   spire: [spire, 60], tower: [tower, 60], gap: [gap, 1], slab: [slab, 12], arch: [arch, 5], gate: [gate, 5],
 };
 for (const char in STROKES) MODELS[`letter${char}`] = [() => letter(char), 4];

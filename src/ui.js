@@ -4,20 +4,22 @@
 
 import { ctx, width, height, viewBounds, screenToGame } from './canvas.js';
 import { C } from './constants.js';
-import { FUEL, ROLL, SHORTCUT, OVERDRIVE, SPAWNING, PACING, COMBO, ENEMIES } from './gameconfig.js';
+import { FUEL, SHORTCUT, OVERDRIVE, SPAWNING, PACING, COMBO, ENEMIES, RUN } from './gameconfig.js';
 import { SHIPS } from './entities.js';
 import { comboMult, comboWindow, enemyColor, playerColor } from './combat.js';
-import { abilityCost, canAffordAbility } from './physics.js';
+import { abilityCost, canAffordAbility, rollCooldown } from './physics.js';
+import { affordable } from './skills.js';
+import { LANDSCAPES } from './routes.js';
 import { TAGS, UPGRADE_BY_ID, synergyWith } from './upgrades.js';
 import { popups } from './effects.js';
 import { touch } from './input.js';
 
-const W = width(), H = height();
-const INK = '#dfe8ff', MUTED = '#aebbdd', RED = '#ff5560', LOCK = '#3df6ff', GOLD = '#ffc53d', MINT = '#7dffc4';
+export const W = width(), H = height();
+export const INK = '#dfe8ff', MUTED = '#aebbdd', RED = '#ff5560', LOCK = '#3df6ff', GOLD = '#ffc53d', MINT = '#7dffc4', SCRAP = '#ffa868';
 
 // ── Primitives ──
-const font = (size) => `${size >= 34 ? 700 : 600} ${(size * 0.76).toFixed(1)}px Oxanium, sans-serif`;
-function text(str, x, y, size, color, { align = 'left', alpha = 1, glow = 0 } = {}) {
+export const font = (size) => `${size >= 34 ? 700 : 600} ${(size * 0.76).toFixed(1)}px Oxanium, sans-serif`;
+export function text(str, x, y, size, color, { align = 'left', alpha = 1, glow = 0 } = {}) {
   if (alpha <= 0) return;
   ctx.font = font(size);
   ctx.textAlign = align;
@@ -32,14 +34,14 @@ function text(str, x, y, size, color, { align = 'left', alpha = 1, glow = 0 } = 
   ctx.shadowBlur = 0;
   ctx.globalAlpha = 1;
 }
-function rect(x, y, w, h, color, alpha = 1) {
+export function rect(x, y, w, h, color, alpha = 1) {
   ctx.globalAlpha = alpha;
   ctx.fillStyle = color;
   ctx.fillRect(x, y, w, h);
   ctx.globalAlpha = 1;
 }
 // Panel with clipped corners, like a hull plate
-function panel(x, y, w, h, { fill = 'rgba(7,12,28,0.82)', stroke = 'rgba(132,148,186,0.35)', cut = 10, line = 1 } = {}) {
+export function panel(x, y, w, h, { fill = 'rgba(7,12,28,0.82)', stroke = 'rgba(132,148,186,0.35)', cut = 10, line = 1 } = {}) {
   ctx.beginPath();
   ctx.moveTo(x + cut, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + h - cut);
   ctx.lineTo(x + w - cut, y + h); ctx.lineTo(x, y + h); ctx.lineTo(x, y + cut);
@@ -47,7 +49,7 @@ function panel(x, y, w, h, { fill = 'rgba(7,12,28,0.82)', stroke = 'rgba(132,148
   ctx.fillStyle = fill; ctx.fill();
   ctx.lineWidth = line; ctx.strokeStyle = stroke; ctx.stroke();
 }
-function wrap(str, maxChars) {
+export function wrap(str, maxChars) {
   const lines = [''];
   for (const word of str.split(' ')) {
     const last = lines[lines.length - 1];
@@ -57,8 +59,25 @@ function wrap(str, maxChars) {
   return lines;
 }
 const thousands = new Intl.NumberFormat('en-US'); // toLocaleString builds one on every call
-const fmt = (n) => thousands.format(Math.round(n));
+export const fmt = (n) => thousands.format(Math.round(n));
 const inside = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+// Salvage is always this little cut plate and an amount
+export function scrap(x, y, amount, size, { align = 'left', color = SCRAP, alpha = 1 } = {}) {
+  const label = typeof amount === 'number' ? fmt(amount) : amount;
+  ctx.font = font(size);
+  const r = size * 0.3, w = ctx.measureText(label).width + r * 2 + size * 0.24, left = align === 'left' ? x : align === 'right' ? x - w : x - w / 2;
+  const cx = left + r;
+  ctx.save();
+  ctx.globalAlpha = alpha; ctx.fillStyle = color; ctx.shadowColor = 'rgba(4,6,16,0.9)'; ctx.shadowBlur = 5;
+  ctx.beginPath();
+  for (const [i, [px, py]] of [[-0.55, -1], [0.7, -0.8], [1, 0.25], [0.2, 1], [-0.95, 0.6]].entries()) ctx[i ? 'lineTo' : 'moveTo'](cx + px * r, y + py * r);
+  ctx.closePath(); ctx.fill();
+  ctx.globalCompositeOperation = 'destination-out'; ctx.shadowBlur = 0;
+  ctx.beginPath(); ctx.arc(cx, y, r * 0.32, 0, 7); ctx.fill();
+  ctx.restore();
+  text(label, left + r * 2 + size * 0.24, y, size, color, { alpha });
+  return w;
+}
 export const hit = (taps, r) => taps.some(p => inside(p, r));
 
 function fuelColor(ratio) { return ratio > 0.5 ? MINT : ratio > FUEL.warningThreshold ? GOLD : RED; }
@@ -72,13 +91,16 @@ export function renderHud(world, players, coopMode, time, startTimer, view) {
 
   drawPopups(view.project);
   if (!coopMode) drawCrosshair(world, p, view, time);
+  if (world.skills.pathfinder && world.gap && !world.tunnel) drawGapPointer(world.gap, view, b, time);
 
   // Left: score, lives, weapons
   let y = top;
   text(fmt(players[0].score), left, y, wide ? 40 : 30, INK);
   y += wide ? 30 : 24;
   drawLives(players[0], left, y);
-  y += 24;
+  y += 21;
+  scrap(left, y, world.salvage, 19, { color: '#ffd2ad' });
+  y += 21;
   const weapons = [];
   if (p.spreadLevel > 0) weapons.push(`Spread ${p.spreadLevel}`);
   if (p.rapidLevel > 0) weapons.push(`Rapid ${p.rapidLevel}`);
@@ -139,7 +161,20 @@ function drawCrosshair(world, p, view, time) {
   if (world.notice) text(world.notice.text, near.x, near.y + 62, 22, world.notice.color, { align: 'center', alpha: world.notice.timer / 14 });
 }
 
-function drawLives(p, x, y) {
+// Pathfinder skill: which side the hidden gap is on, and how high
+function drawGapPointer(gap, view, b, time) {
+  if (gap.passed || gap.y < SHORTCUT.gapStart * 0.75) return;
+  const at = view.project(gap.x, Math.min(gap.y, 380), gap.alt), beat = 0.65 + 0.35 * Math.sin(time * 9);
+  const x = Math.max(b.left + 34, Math.min(b.right - 34, at.x - gap.side * 44)), y = Math.max(b.top + 130, Math.min(b.bottom - 130, at.y));
+  ctx.save();
+  ctx.translate(x + gap.side * Math.sin(time * 9) * 4, y);
+  ctx.scale(gap.side, 1);
+  ctx.globalAlpha = beat; ctx.fillStyle = '#ffe9a8'; ctx.shadowColor = '#0a1024'; ctx.shadowBlur = 8;
+  for (const dx of [0, 13]) { ctx.beginPath(); ctx.moveTo(dx - 8, -13); ctx.lineTo(dx + 6, 0); ctx.lineTo(dx - 8, 13); ctx.lineTo(dx - 3, 0); ctx.fill(); }
+  ctx.restore();
+}
+
+export function drawLives(p, x, y) {
   for (let i = 0; i < p.lives; i++) {
     ctx.fillStyle = playerColor(p);
     ctx.beginPath();
@@ -168,7 +203,8 @@ function drawSector(world, time, top) {
     const next = Math.max(world.lastPeak + PACING.peakEvery, Math.ceil(t / PACING.peakEvery) * PACING.peakEvery);
     k = 1 - (next - t) / PACING.peakEvery;
     const boss = next % SPAWNING.bossEvery === 0;
-    label = bossUp ? 'BOSS' : `${boss ? 'BOSS' : 'SWARM'} AT LV ${next}`;
+    const final = world.sector + 1 === RUN.landscapes ? 'FINAL BOSS' : 'BOSS';
+    label = bossUp ? final : `${boss ? final : 'SWARM'} AT LV ${next}`;
     color = boss ? '#ff5af0' : '#ff8a4a';
   }
   rect(x, y, w, 4, '#0a1024', 0.55);
@@ -221,11 +257,11 @@ function drawInstruments(p, world, time, b, second) {
   const n = 29, seg = w / n;
   for (let i = 0; i < n; i++) rect(x + i * seg + 1, y, seg - 2, h, i / n < ratio ? (blink ? '#ffffff' : color) : '#1b2440');
   if (p.overdrive > 0) {
-    rect(x, y - 11, w * p.overdrive / OVERDRIVE.duration, 5, p.overdrive < OVERDRIVE.warnFrames && Math.sin(time * 24) > 0 ? '#ffffff' : GOLD);
+    rect(x, y - 11, w * p.overdrive / p.overdriveMax, 5, p.overdrive < OVERDRIVE.warnFrames && Math.sin(time * 24) > 0 ? '#ffffff' : GOLD);
   }
   const rolling = p.rollTimer > 0, ready = !rolling && p.rollCooldown <= 0;
   text('ROLL', x + w / 2 - 22, y + h + 13, 18, ready ? '#ffffff' : '#77708f', { align: 'center' });
-  if (!ready) rect(x + w / 2 - 40, y + h + 21, 36 * (rolling ? 0 : 1 - p.rollCooldown / ROLL.cooldown), 2, '#ffffff', 0.8);
+  if (!ready) rect(x + w / 2 - 40, y + h + 21, 36 * (rolling ? 0 : 1 - p.rollCooldown / rollCooldown(world)), 2, '#ffffff', 0.8);
   const ok = canAffordAbility(p, world), free = p.bombs > 0;
   if (!free && ok) rect(x + w * (p.fuel - abilityCost(world)) / p.maxFuel - 1, y - 4, 3, h + 8, '#ff5af0');
   text(ratio < FUEL.warningThreshold ? 'LOW FUEL' : 'FUEL', x, y + h + 13, 18, blink ? '#ffffff' : color);
@@ -241,7 +277,7 @@ function drawBossBar(boss, time, top) {
   rect(x, y, w * k, 8, open ? '#ffe14d' : k > 0.35 ? '#ff5af0' : RED);
   const label = open ? 'CORE OPEN - DOUBLE DAMAGE' : boss.phase === 'windup'
     ? { spread: 'WALL: GO OVER OR UNDER', aimed: boss.phaseTimer <= 14 ? 'LOCKED: MOVE' : 'TARGETING YOU', ring: 'HOOP: STAY INSIDE' }[boss.attack]
-    : 'DREADNOUGHT';
+    : boss.name || 'DREADNOUGHT';
   text(label, W / 2, y - 13, 20, open ? '#ffe14d' : boss.phase === 'windup' ? '#ff9a6a' : '#ffb3f7', { align: 'center', alpha: open ? 0.75 + 0.25 * Math.sin(time * 16) : 1 });
 }
 
@@ -261,6 +297,9 @@ function drawTouchControls(b, p, world) {
     ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.stroke(); ctx.globalAlpha = 1;
     if (label) text(label, x, y, 18, color, { align: 'center', alpha: a + 0.2 });
   };
+  const pr = pauseRect();
+  panel(pr.x, pr.y, pr.w, pr.h, { fill: 'rgba(10,16,36,0.35)', stroke: 'rgba(223,232,255,0.35)', cut: 7 });
+  for (const dx of [-6, 6]) rect(pr.x + pr.w / 2 + dx - 2.5, pr.y + 13, 5, 18, INK, 0.7);
   if (touch.origin) {
     const o = screenToGame(touch.origin.x, touch.origin.y);
     circle(o.x, o.y, 46, INK, '', 0.3);
@@ -271,38 +310,52 @@ function drawTouchControls(b, p, world) {
   circle(b.left + vw * 0.84, b.top + vh * 0.34, 32, '#ffffff', 'ROLL', p.rollCooldown <= 0 ? 0.6 : 0.2);
 }
 
-// ── Upgrade pick ──
-export const cardRect = (i) => ({ x: 14 + i * 154, y: 196, w: 144, h: 256 });
+// ── Upgrade pick ── three or four cards. Four sit in a square when the screen is narrow.
+export function cardRect(i, n) {
+  if (n < 4) return { x: W / 2 + (i - (n - 1) / 2) * 154 - 72, y: 196, w: 144, h: 256 };
+  const b = viewBounds();
+  if (b.right - b.left >= 640) return { x: W / 2 + (i - 1.5) * 154 - 72, y: 196, w: 144, h: 256 };
+  return { x: 16 + (i % 2) * 228, y: 176 + (i >> 1) * 164, w: 220, h: 154, low: true };
+}
+export const rerollRect = { x: 165, y: 518, w: 150, h: 38 };
 
 export function renderUpgradePick(offers, selected, world, time, age) {
-  text('PICK ONE', W / 2, 118, 54, INK, { align: 'center', glow: 10 });
-  text('The others are gone.', W / 2, 156, 22, MUTED, { align: 'center' });
+  text(world.picksLeft > 1 ? `PICK ${world.picksLeft}` : 'PICK ONE', W / 2, 108, 54, INK, { align: 'center', glow: 10 });
+  text(world.picksLeft > 1 ? 'This boss leaves you more than one.' : 'It lasts until the run ends.', W / 2, 146, 22, MUTED, { align: 'center' });
   offers.forEach((up, i) => {
-    const r = cardRect(i), on = i === selected, color = TAGS[up.tags[0]];
+    const r = cardRect(i, offers.length), on = i === selected, color = TAGS[up.tags[0]], cx = r.x + r.w / 2;
     const rise = (1 - Math.min(1, Math.max(0, age * 4 - i * 0.35))) ** 2;
-    const y = r.y - (on ? 12 : 0) + rise * 60;
+    const y = r.y - (on ? (r.low ? 4 : 12) : 0) + rise * 60;
     ctx.save();
     ctx.globalAlpha = 1;
     if (on) { ctx.shadowColor = color; ctx.shadowBlur = 26; }
     panel(r.x, y, r.w, r.h, { fill: on ? 'rgba(18,26,52,0.97)' : 'rgba(8,13,30,0.92)', stroke: on ? color : 'rgba(132,148,186,0.4)', line: on ? 2.5 : 1, cut: 14 });
     ctx.restore();
-    drawBadge(up, r.x + r.w / 2, y + 48, 27 + (on ? Math.sin(time * 5) * 1.5 : 0), color, on);
-    text(up.name, r.x + r.w / 2, y + 95, 24, on ? '#ffffff' : INK, { align: 'center' });
-    const tagW = up.tags.length === 2 ? 58 : 0;
-    up.tags.forEach((t, k) => text(t, r.x + r.w / 2 + (k - (up.tags.length - 1) / 2) * tagW, y + 115, 17, TAGS[t], { align: 'center' }));
-    wrap(up.desc, 19).forEach((line, k) => text(line, r.x + r.w / 2, y + 141 + k * 17, 18, '#cbd6f2', { align: 'center' }));
     const mate = synergyWith(world, up);
+    if (r.low) { // badge beside the name
+      drawBadge(up, r.x + 30, y + 32, 17 + (on ? Math.sin(time * 5) : 0), color, on);
+      text(up.name, r.x + 56, y + 25, 23, on ? '#ffffff' : INK);
+      up.tags.forEach((t, k) => text(t, r.x + 56 + k * 58, y + 44, 16, TAGS[t]));
+      wrap(up.desc, 27).forEach((line, k) => text(line, r.x + 16, y + 72 + k * 17, 18, '#cbd6f2'));
+    } else {
+      drawBadge(up, cx, y + 48, 27 + (on ? Math.sin(time * 5) * 1.5 : 0), color, on);
+      text(up.name, cx, y + 95, 24, on ? '#ffffff' : INK, { align: 'center' });
+      const tagW = up.tags.length === 2 ? 58 : 0;
+      up.tags.forEach((t, k) => text(t, cx + (k - (up.tags.length - 1) / 2) * tagW, y + 115, 17, TAGS[t], { align: 'center' }));
+      wrap(up.desc, 19).forEach((line, k) => text(line, cx, y + 141 + k * 17, 18, '#cbd6f2', { align: 'center' }));
+    }
     if (mate) {
       rect(r.x + 8, y + r.h - 32, r.w - 16, 22, color, 0.18);
-      text(`+ ${mate}`, r.x + r.w / 2, y + r.h - 21, 17, color, { align: 'center' });
+      text(`+ ${mate}`, cx, y + r.h - 21, 17, color, { align: 'center' });
     }
     text(`${i + 1}`, r.x + r.w - 12, y + 16, 18, MUTED, { align: 'center' });
   });
-  text(touch.used ? 'TAP A CARD' : 'Click a card, or press 1, 2 or 3', W / 2, 500, 20, MUTED, { align: 'center' });
+  if (world.rerolls > 0) button(rerollRect, touch.used ? 'SWAP CARDS' : 'R  SWAP CARDS', GOLD, false, time);
+  else text(touch.used ? 'TAP A CARD' : `Click a card, or press 1 to ${offers.length}`, W / 2, 530, 20, MUTED, { align: 'center' });
 }
 
 // Faceted gem in the upgrade's tag colors
-function drawBadge(up, x, y, r, color, on) {
+export function drawBadge(up, x, y, r, color, on) {
   const pts = Array.from({ length: 6 }, (_, i) => [x + Math.cos(i / 6 * 6.2832 - 1.5708) * r, y + Math.sin(i / 6 * 6.2832 - 1.5708) * r]);
   const second = TAGS[up.tags[1] || up.tags[0]];
   ctx.save();
@@ -320,44 +373,70 @@ function drawBadge(up, x, y, r, color, on) {
 // ── Menu ──
 export const menuRects = {
   prev: { x: 40, y: 200, w: 100, h: 120 }, next: { x: 340, y: 200, w: 100, h: 120 },
-  start: { x: 110, y: 422, w: 260, h: 48 }, help: { x: 170, y: 586, w: 140, h: 30 },
+  start: { x: 110, y: 416, w: 260, h: 46 }, threat: { x: 378, y: 416, w: 76, h: 46 },
+  tree: { x: 26, y: 472, w: 138, h: 36 }, mode: { x: 171, y: 472, w: 138, h: 36 }, help: { x: 316, y: 472, w: 138, h: 36 },
 };
 
-export function renderMenu(time, selected, progress, scores) {
+// saved: the run waiting in the hangar, or null. pure: skill tree switched off for the next run.
+export function renderMenu(time, selected, progress, scores, saved, pure, threat, scrapArmed) {
   const ship = SHIPS[selected], unlocked = progress.unlockedShips.includes(selected);
-  text('Survive. Shoot. Don\'t run dry.', W / 2, 150, 22, INK, { align: 'center' });
+  text('Four landscapes. Four bosses. One tank of fuel.', W / 2, 150, 22, INK, { align: 'center' });
 
-  const nudge = Math.sin(time * 4) * 3;
-  text('<', 86 - nudge, 262, 52, ship.color, { align: 'center' });
-  text('>', 394 + nudge, 262, 52, ship.color, { align: 'center' });
-
-  text(ship.name, W / 2, 354, 40, unlocked ? ship.color : '#7a8199', { align: 'center', glow: unlocked ? 10 : 0 });
-  if (unlocked) {
-    text(ship.ability, W / 2, 380, 20, INK, { align: 'center' });
-    text(`${ship.bombName}: ${ship.bombDesc}`, W / 2, 400, 18, '#ff9af6', { align: 'center' });
+  if (saved) {
+    const own = SHIPS[saved.players[0].shipType || 0], { world } = saved;
+    text('YOUR SHIP IS IN THE HANGAR', W / 2, 342, 27, own.color, { align: 'center', glow: 8 });
+    text(`${own.name}   Landscape ${world.sector + 1} cleared   ${fmt(saved.players.reduce((s, p) => s + p.score, 0))} points`, W / 2, 367, 20, INK, { align: 'center' });
+    if (scrapArmed) text(touch.used ? 'Tap again to give up this run' : 'Press N again to give up this run', W / 2, 390, 18, RED, { align: 'center' });
+    else text(touch.used ? 'Start over' : 'N  Start over', W / 2, 390, 18, MUTED, { align: 'center' });
   } else {
-    text('LOCKED', W / 2, 380, 20, RED, { align: 'center' });
-    text(ship.unlock, W / 2, 400, 18, INK, { align: 'center' });
+    const nudge = Math.sin(time * 4) * 3;
+    text('<', 86 - nudge, 262, 52, ship.color, { align: 'center' });
+    text('>', 394 + nudge, 262, 52, ship.color, { align: 'center' });
+    text(ship.name, W / 2, 350, 40, unlocked ? ship.color : '#7a8199', { align: 'center', glow: unlocked ? 10 : 0 });
+    if (unlocked) {
+      text(ship.ability, W / 2, 376, 20, INK, { align: 'center' });
+      text(`${ship.bombName}: ${ship.bombDesc}`, W / 2, 396, 18, '#ff9af6', { align: 'center' });
+    } else {
+      text('LOCKED', W / 2, 376, 20, RED, { align: 'center' });
+      text(ship.unlock, W / 2, 396, 18, INK, { align: 'center' });
+    }
   }
 
-  const r = menuRects.start;
-  if (unlocked) {
-    ctx.save();
-    ctx.shadowColor = ship.color; ctx.shadowBlur = 10 + 6 * Math.sin(time * 4);
-    panel(r.x, r.y, r.w, r.h, { fill: ship.color, stroke: ship.color });
-    ctx.restore();
-    ctx.shadowBlur = 0;
-    ctx.font = font(30); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#06101c';
-    ctx.fillText(touch.used ? 'TAP TO LAUNCH' : 'ENTER TO LAUNCH', W / 2, r.y + r.h / 2 + 1);
+  const go = saved ? 'CONTINUE RUN' : 'LAUNCH';
+  if (saved || unlocked) button(menuRects.start, touch.used ? go : `ENTER  ${go}`, saved ? MINT : ship.color, true, time);
+  if (threat !== null && !saved && !pure) {
+    const r = menuRects.threat, color = threat ? RED : MUTED;
+    panel(r.x, r.y, r.w, r.h, { fill: 'rgba(10,16,36,0.85)', stroke: color, cut: 8 });
+    text(touch.used ? 'THREAT' : 'THREAT  W/S', r.x + r.w / 2, r.y + 13, touch.used ? 15 : 13, color, { align: 'center' });
+    text(`${threat}`, r.x + r.w / 2, r.y + 31, 25, '#ffffff', { align: 'center' });
   }
+  const ready = affordable(progress);
+  button(menuRects.tree, '', SCRAP, false, time);
+  text(touch.used ? 'SKILLS' : 'T  SKILLS', menuRects.tree.x + 12, 490, 20, SCRAP);
+  scrap(menuRects.tree.x + 128, 490, progress.salvage, 18, { align: 'right' });
+  if (ready) dot(menuRects.tree, time);
+  button(menuRects.mode, `${touch.used ? '' : 'P  '}${pure ? 'NO' : 'WITH'} SKILLS`, pure ? '#ffffff' : MINT, false, time);
+  button(menuRects.help, touch.used ? 'HELP' : 'H  HELP', MUTED, false, time);
 
-  if (scores && scores.length) {
-    const n = Math.min(scores.length, 5);
-    for (let i = 0; i < n; i++) scoreRow(scores[i], i, 494 + i * 17, 17, INK, 0.8);
+  text(pure ? 'BEST WITHOUT SKILLS' : 'BEST WITH SKILLS', W / 2, 526, 17, pure ? '#ffffff' : MINT, { align: 'center', alpha: 0.85 });
+  if (scores && scores.length) scores.slice(0, 3).forEach((s, i) => scoreRow(s, i, 544 + i * 17, 17, INK, 0.8));
+  else text('No scores yet.', W / 2, 548, 17, MUTED, { align: 'center' });
+  const view = viewBounds();
+  if (touch.used) text('Left thumb steers    Right thumb fires', W / 2, 612, 18, INK, { align: 'center', alpha: 0.85 });
+  else if (view.right - view.left < 600) text('WASD fly    Space fire    B ability    Shift roll    2 co-op', W / 2, 612, 17, INK, { align: 'center', alpha: 0.85 });
+  else {
+    text('Mouse or WASD to fly    Click or Space to fire    Right click or B for ability    Shift to roll', W / 2, 606, 17, INK, { align: 'center', alpha: 0.85 });
+    text('2 co-op    V cockpit view    M mute', W / 2, 624, 17, INK, { align: 'center', alpha: 0.85 });
   }
-  text('Mouse or WASD to fly    Click or Space to fire    Right click or B for ability    Shift to roll', W / 2, 594, 17, INK, { align: 'center', alpha: 0.85 });
-  text('2 co-op    V cockpit view    H help    M mute', W / 2, 613, 17, INK, { align: 'center', alpha: 0.85 });
+}
+export const scrapRunRect = { x: 90, y: 378, w: 300, h: 24 };
+
+// A small beat in the corner of a button: something here can be bought
+export function dot(r, time) {
+  ctx.save();
+  ctx.fillStyle = '#ffffff'; ctx.shadowColor = SCRAP; ctx.shadowBlur = 10;
+  ctx.beginPath(); ctx.arc(r.x + r.w - 2, r.y + 2, 4 + Math.sin(time * 6), 0, 7); ctx.fill();
+  ctx.restore();
 }
 
 function scoreRow(s, i, y, size, color, alpha) {
@@ -368,17 +447,35 @@ function scoreRow(s, i, y, size, color, alpha) {
   text(fmt(s.score), x + 132 * k, y, size, color, { alpha, align: 'right' });
 }
 
-export function renderPaused() {
-  text('PAUSED', W / 2, H * 0.38, 64, C.title, { align: 'center', glow: 14 });
-  text('Esc resume    R restart    V view    H help', W / 2, H * 0.38 + 50, 22, INK, { align: 'center' });
+// Small button on the left edge, only on touch screens
+export function pauseRect() {
+  const b = viewBounds();
+  return { x: b.left + 8, y: b.top + (b.bottom - b.top) * 0.27, w: 44, h: 44 };
+}
+export const pausedRects = {
+  resume: { x: 110, y: 270, w: 260, h: 50 },
+  restart: { x: 110, y: 332, w: 126, h: 40 }, end: { x: 244, y: 332, w: 126, h: 40 },
+  view: { x: 110, y: 382, w: 126, h: 40 }, sound: { x: 244, y: 382, w: 126, h: 40 },
+  help: { x: 110, y: 432, w: 260, h: 40 },
+};
+export function renderPaused(time, muted, chase) {
+  const key = (k, label) => touch.used ? label : `${k}  ${label}`;
+  text('PAUSED', W / 2, 214, 64, C.title, { align: 'center', glow: 14 });
+  button(pausedRects.resume, key('ESC', 'RESUME'), C.title, true, time);
+  button(pausedRects.restart, key('R', 'RESTART'), INK, false, time);
+  button(pausedRects.end, key('X', 'END RUN'), GOLD, false, time);
+  button(pausedRects.view, key('V', chase ? 'COCKPIT' : 'CHASE'), INK, false, time);
+  button(pausedRects.sound, key('M', muted ? 'UNMUTE' : 'MUTE'), INK, false, time);
+  button(pausedRects.help, key('H', 'HELP'), MUTED, false, time);
+  text('Salvage you found is safe, whatever you choose.', W / 2, 498, 19, MUTED, { align: 'center' });
 }
 
 // ── Game over ──
 export const overRects = {
-  retry: { x: 90, y: 386, w: 300, h: 52 }, save: { x: 90, y: 450, w: 146, h: 40 }, menu: { x: 244, y: 450, w: 146, h: 40 },
+  retry: { x: 90, y: 412, w: 300, h: 50 }, tree: { x: 90, y: 472, w: 300, h: 38 }, save: { x: 90, y: 520, w: 146, h: 38 }, menu: { x: 244, y: 520, w: 146, h: 38 },
 };
 
-function button(r, label, color, solid, time) {
+export function button(r, label, color, solid, time) {
   ctx.save();
   if (solid) { ctx.shadowColor = color; ctx.shadowBlur = 12 + 6 * Math.sin(time * 4); }
   panel(r.x, r.y, r.w, r.h, { fill: solid ? color : 'rgba(10,16,36,0.85)', stroke: color });
@@ -388,28 +485,50 @@ function button(r, label, color, solid, time) {
   ctx.fillText(label, r.x + r.w / 2, r.y + r.h / 2 + 1);
 }
 
-// run: summary built by main.js when the last ship goes down
-export function renderGameOver(run, time, age) {
-  text(run.cause || 'GAME OVER', W / 2, 76, 54, RED, { align: 'center', glow: 12 });
-  text(fmt(run.score), W / 2, 130, 58, INK, { align: 'center' });
+// run: summary built by main.js when the last ship goes down or the pilot calls it a day
+export function renderGameOver(run, progress, time, age) {
+  text(run.cause || 'GAME OVER', W / 2, 62, 54, run.ended ? MINT : RED, { align: 'center', glow: 12 });
+  text(fmt(run.score), W / 2, 114, 58, INK, { align: 'center' });
   text(run.score > run.prevScore && run.prevScore > 0 ? 'NEW HIGH SCORE' : `${run.kills} kills   best combo ${run.bestCombo}   ${run.grazes} grazes   ${run.perfects} perfect rolls`,
-    W / 2, 166, 20, run.score > run.prevScore && run.prevScore > 0 ? GOLD : MUTED, { align: 'center' });
+    W / 2, 150, 20, run.score > run.prevScore && run.prevScore > 0 ? GOLD : MUTED, { align: 'center' });
 
-  drawSoClose(run, Math.min(1, age * 1.6));
+  if (run.ended) {
+    drawPips(W / 2, 214, run.cleared, 1.5);
+    text(run.won ? 'You won the run.' : `${run.cleared} of ${RUN.landscapes} landscapes cleared.`, W / 2, 254, 22, INK, { align: 'center' });
+  } else drawSoClose(run, Math.min(1, age * 1.6));
 
-  let y = 330;
+  let y = 324;
+  // The one thing a lost run always leaves behind, counted up
+  const found = Math.round(run.salvage * (1 - (1 - Math.min(1, age / 1.1)) ** 3));
+  scrap(W / 2, y, `+${fmt(found)}  salvage`, 30, { align: 'center' }); y += 30;
   for (const idx of run.unlocks) {
-    text(`${SHIPS[idx].name} UNLOCKED`, W / 2, y, 28, SHIPS[idx].color, { align: 'center', glow: 12 });
-    y += 24;
+    text(`${SHIPS[idx].name} UNLOCKED`, W / 2, y, 26, SHIPS[idx].color, { align: 'center', glow: 12 });
+    y += 23;
   }
+  const ready = affordable(progress);
+  if (!run.unlocks.length || ready) text(ready ? `You can afford ${ready} new skill${ready === 1 ? '' : 's'}.` : 'It stays yours. Spend it on skills.', W / 2, Math.min(y, 396), 20, ready ? GOLD : MUTED, { align: 'center' });
   button(overRects.retry, touch.used ? 'RETRY' : 'R  RETRY', C.title, true, time);
+  button(overRects.tree, touch.used ? 'SKILL TREE' : 'T  SKILL TREE', SCRAP, false, time);
+  if (ready) dot(overRects.tree, time);
   button(overRects.save, touch.used ? 'SAVE SCORE' : 'ENTER  SAVE', GOLD, false, time);
   button(overRects.menu, touch.used ? 'MENU' : 'ESC  MENU', MUTED, false, time);
 }
 
+// One diamond per landscape of the run
+export function drawPips(cx, y, done, size = 1, places = []) {
+  const n = Math.max(RUN.landscapes, done);
+  const gap = Math.min(30, 300 / n) * size;
+  for (let i = 0; i < n; i++) {
+    const x = cx + (i - (n - 1) / 2) * gap, r = 7 * size, on = i < done, color = places[i] !== undefined ? LANDSCAPES[places[i]].color : MINT;
+    ctx.beginPath(); ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath();
+    ctx.fillStyle = on ? color : 'rgba(10,16,36,0.8)'; ctx.fill();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = on ? color : 'rgba(223,232,255,0.55)'; ctx.stroke();
+  }
+}
+
 // One bar: where you died, your best, and the next goal
 function drawSoClose(run, reveal) {
-  const x = 60, w = 360, y = 222, h = 22;
+  const x = 60, w = 360, y = 208, h = 22;
   const lv = (t) => t / SPAWNING.difficultyRampFrames + 1;
   const now = lv(run.time), best = run.prevTime > 0 ? lv(run.prevTime) : 0;
   const newBest = run.time > run.prevTime;
@@ -451,20 +570,22 @@ export function renderNameEntry(run, name, time) {
   text(name.trim() ? 'ENTER to submit    ESC to go back' : 'Type your name', W / 2, 330, 22, MUTED, { align: 'center' });
 }
 
-export function renderLeaderboard(run, scores, status, name, time) {
-  text('LEADERBOARD', W / 2, 90, 48, C.title, { align: 'center', glow: 10 });
-  if (status === 'loading') text('Saving...', W / 2, 160, 22, MUTED, { align: 'center' });
-  if (status === 'failed') text('Score not saved. The server could not be reached.', W / 2, 128, 19, RED, { align: 'center' });
+export const boardRects = { other: { x: 130, y: 104, w: 220, h: 30 } };
+export function renderLeaderboard(run, mode, scores, status, name, time) {
+  text('LEADERBOARD', W / 2, 62, 48, C.title, { align: 'center', glow: 10 });
+  text(mode === 'pure' ? '<   WITHOUT SKILLS   >' : '<   WITH SKILLS   >', W / 2, 119, 24, mode === 'pure' ? '#ffffff' : MINT, { align: 'center' });
+  if (status === 'loading') text('Saving...', W / 2, 170, 22, MUTED, { align: 'center' });
+  if (status === 'failed') text('Score not saved. The server could not be reached.', W / 2, 92, 19, RED, { align: 'center' });
   scores.slice(0, 10).forEach((s, i) => {
-    const you = s.name === name && s.score === run.score;
-    scoreRow(s, i, 160 + i * 21, 21, you ? GOLD : INK, you ? 1 : 0.8);
+    const you = mode === run.mode && s.name === name && s.score === run.score;
+    scoreRow(s, i, 166 + i * 22, 21, you ? GOLD : INK, you ? 1 : 0.8);
   });
   button(overRects.retry, touch.used ? 'RETRY' : 'R  RETRY', C.title, true, time);
   button(overRects.menu, touch.used ? 'MENU' : 'ESC  MENU', MUTED, false, time);
 }
 
 // ── Help ──
-export const HELP_PAGES = 5;
+export const HELP_PAGES = 6;
 export const helpRects = {
   link: { x: 100, y: H - 62, w: 280, h: 22 }, prev: { x: 20, y: H - 40, w: 120, h: 36 },
   next: { x: 340, y: H - 40, w: 120, h: 36 }, close: { x: 160, y: H - 40, w: 160, h: 36 },
@@ -484,20 +605,29 @@ export function renderHelp(page, muted) {
     y += 18; head('HAZARDS', y, '#ff8a1f'); y += 32;
     for (const s of ['Orange hoops mark the path a saw will take.', 'A hit strips your weapons and halves your fuel.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
   } else if (page === 1) {
+    head('THE RUN', y, MINT); y += 32;
+    for (const s of ['Four landscapes, each with a swarm, then a boss.', 'After every boss you return to the hangar.', 'Clear all four to win, then fly on if you dare.', 'The run is saved while you are in the hangar.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    y += 14; head('SALVAGE AND SKILLS', y, SCRAP); y += 32;
+    for (const s of ['Enemies drop salvage. Bosses drop a lot.', 'You keep it when you die. Spend it on skills,', 'which last forever, or on repairs for this run.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    y += 14; head('ROUTES', y, '#ff9a6a'); y += 32;
+    for (const s of ['Harder routes pay more salvage.', 'The mild one is there for when you are hurt.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    y += 14; head('PLAYING WITHOUT SKILLS', y, '#ffffff'); y += 32;
+    for (const s of ['Every card is open and no skill counts, so', 'everyone flies the same ship. It has its own', 'leaderboard.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+  } else if (page === 2) {
     head('COMBO', y, '#ffe14d'); y += 32;
     for (const s of ['Kills raise your multiplier, up to x5.', 'Hits keep the timer alive. Losing a life ends it.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
     y += 12; head('SWARM, BOSS, BREATHE', y, '#ff5af0'); y += 32;
-    for (const s of ['A swarm hits at LV 5, 15, 25...', 'A boss arrives at LV 10, 20, 30...', 'After each one you rest, then pick 1 of 3', 'upgrades. Matching tags combine.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    for (const s of ['A swarm hits at LV 5, 15, 25...', 'A boss arrives at LV 10, 20, 30...', 'After each one you rest, then pick a card.', 'Cards last for the run. Matching tags combine.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
     y += 12; head('READ THE BOSS', y, RED); y += 32;
     for (const s of ['Beams show where each attack will land.', 'Wall: over or under. Hoop: stay inside.', 'When its core opens, it takes double damage.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
-  } else if (page === 2) {
+  } else if (page === 3) {
     head('BARREL ROLL', y, '#ffffff'); y += 32;
     for (const s of ['Rolling knocks shots away. Press just as the ring', 'closes and turns white, and they fly back at the', 'enemy, with bonus fuel for you.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
     y += 18; head('HIDDEN GAPS', y, '#ffe9a8'); y += 32;
     for (const s of ['Gold sparks along one wall, and a chime from', 'that side, mean there is a way in. Fly the open', 'side of each slab and you come out a level ahead.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
     y += 18; head('OVERDRIVE', y, GOLD); y += 32;
     for (const s of ['A rare gold star. For 10 seconds nothing can', 'hurt you and enemies run. Ram them.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
-  } else if (page === 3) {
+  } else if (page === 4) {
     head('SHIPS', y); y += 32;
     for (const s of SHIPS) {
       text(s.name, L, y, 22, s.color); text(s.ability, R - 20, y, 19, INK); y += 19;

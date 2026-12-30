@@ -108,7 +108,7 @@ const vertexShader = /* glsl */`
 const WATER_LEVEL = -112;
 const fragmentShader = /* glsl */`
   uniform vec3 uLow, uMid, uHigh, uRiver, uSkyTop, uSkyLow, uSun, uLight, uShade, uSunDir;
-  uniform float uTime, uTravel, uStrata, uCrack, uLava, uGloss, uRipple, uPebble;
+  uniform float uTime, uTravel, uClear, uStrata, uCrack, uLava, uGloss, uRipple, uPebble;
   uniform sampler2D uDetail, uGround;
   uniform vec4 uLights[${MAX_LIGHTS}]; uniform vec3 uLightColors[${MAX_LIGHTS}];
   varying vec3 vWorld, vGround; varying vec2 vLight;
@@ -211,7 +211,7 @@ const fragmentShader = /* glsl */`
       }
     }
     // Haze thickens with distance and low in the canyon, and glows toward the sun
-    float haze = 1.0 - exp(-pow(dist / 3700.0, 1.8) * (1.0 + 0.5 * smoothstep(260.0, -110.0, vWorld.y)));
+    float haze = 1.0 - exp(-pow(dist / uClear, 1.8) * (1.0 + 0.5 * smoothstep(260.0, -110.0, vWorld.y)));
     haze = max(haze, smoothstep(${(AHEAD - 1300).toFixed(1)}, ${(AHEAD - 250).toFixed(1)}, dist));
     vec3 air = uSkyLow + uSun * pow(max(dot(-view, uSunDir), 0.0), 7.0) * 0.3;
     gl_FragColor = vec4(mix(col, air, haze), 1.0);
@@ -224,7 +224,7 @@ export class Terrain {
     this.colors = BIOMES.map(b => Object.fromEntries(COLOR_KEYS.map(k => [k, new THREE.Color(b[k])])));
     this.palette = {};
     this.shared = {
-      uTime: { value: 0 }, uTravel: { value: 0 }, uNoise: { value: texture }, uDetail: { value: detailTexture() }, uGround: { value: groundTexture() }, uSunDir: { value: SUN },
+      uTime: { value: 0 }, uTravel: { value: 0 }, uClear: { value: 3700 }, uNoise: { value: texture }, uDetail: { value: detailTexture() }, uGround: { value: groundTexture() }, uSunDir: { value: SUN },
       uLights: { value: Array.from({ length: MAX_LIGHTS }, () => new THREE.Vector4()) },
       uLightColors: { value: Array.from({ length: MAX_LIGHTS }, () => new THREE.Color(0)) },
     };
@@ -261,6 +261,12 @@ export class Terrain {
     for (const key of COLOR_KEYS) this.palette[key].lerp(this.colors[this.biome][key], k);
     for (const key of NUMBER_KEYS) { const u = this.shared[uniformName(key)]; u.value += (next[key] - u.value) * k; }
   }
+  // Straight to a landscape's look, without the slow blend
+  snap(biome) {
+    this.biome = biome % BIOMES.length;
+    for (const key of COLOR_KEYS) this.palette[key].copy(this.colors[this.biome][key]);
+    for (const key of NUMBER_KEYS) this.shared[uniformName(key)].value = BIOMES[this.biome][key];
+  }
   // Loose rock and arches: the color the cliffs end up with
   get rock() { return this._rock.copy(this.palette.mid).lerp(this.palette.high, 0.34).multiplyScalar(0.92); }
   // 0-1: does the sun reach this spot, or is it behind a cliff?
@@ -274,6 +280,9 @@ export class Terrain {
     return Math.max(0, lit);
   }
   heightAt(x, along) { return groundHeight(x, along, this.shared.uTerrace.value); }
+
+  // How far you can see before haze takes over
+  set clearAir(distance) { this.shared.uClear.value = distance; }
 
   // lights: [{ x, y, z, power, color }]
   setLights(lights) {

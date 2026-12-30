@@ -36,6 +36,7 @@ export function createPlayer(id, x, alt, shipType) {
     alive: true,
     score: 0,
     lives: ship.startLives,
+    maxLives: ship.startLives, // hangar repairs stop here
     fireCooldown: 0,
     rocketCooldown: 0,
     invincibleTimer: 0,
@@ -53,9 +54,11 @@ export function createPlayer(id, x, alt, shipType) {
     fuelPauseOnKill: ship.fuelPauseOnKill,
     fuelPauseTimer: 0,
     bombs: 1,
+    shotCount: 0,
     fuel: FUEL.startFuel,
     maxFuel: FUEL.maxFuel,
     overdrive: 0,          // frames of overdrive left
+    overdriveMax: 1,
     shieldHit: 0,          // visual timer
     droneAngle: 0,
     rollTimer: 0, rollDir: 1, rollCooldown: 0, rollPerfect: false,
@@ -98,8 +101,8 @@ export function createEnemy(type, x, y, alt = 40 + Math.random() * (WORLD_ALT - 
 }
 
 // ── Boss factory (reads from gameconfig) ──
-export function createBoss(difficulty) {
-  const hp = BOSS_CFG.baseHp + difficulty * BOSS_CFG.hpPerLevel + difficulty * difficulty * BOSS_CFG.hpPerLevelSq;
+export function createBoss(difficulty, hpMult = 1) {
+  const hp = Math.round(hpMult * (BOSS_CFG.baseHp + difficulty * BOSS_CFG.hpPerLevel + difficulty * difficulty * BOSS_CFG.hpPerLevelSq));
   const tier = difficulty >= BOSS_CFG.largeAt ? 3 : difficulty >= BOSS_CFG.mediumAt ? 2 : 1;
   const w = [0, 230, 290, 350][tier], h = 60;
   return {
@@ -137,6 +140,8 @@ export function createBullet(x, y, alt, vx, vy, valt, owner, damage, isRocket) {
     pierce: 0,             // enemies it can still pass through
     last: null,            // enemy it just passed through
     grazed: false,
+    homing: false,         // turns harder than a normal shot
+    depth: 0,              // links of a chain reaction behind it
   };
 }
 
@@ -170,6 +175,7 @@ export function createPowerUp(x, y, alt, kind) {
     x, y, alt, w: 60, h: 40, vh: 30, // generous: you fly through it
     kind, alive: true,
     bobTime: Math.random() * 10,
+    value: 0, big: false,  // salvage only
   };
 }
 

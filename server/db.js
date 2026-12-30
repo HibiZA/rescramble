@@ -21,12 +21,18 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_scores_recent ON scores(name, score, created_at);
 `);
 
+// Two boards. Scores from before the skill tree existed were flown without one, so they count as pure.
+if (!db.pragma('table_info(scores)').some(c => c.name === 'mode')) {
+  db.exec("ALTER TABLE scores ADD COLUMN mode TEXT NOT NULL DEFAULT 'pure'");
+}
+db.exec('CREATE INDEX IF NOT EXISTS idx_scores_mode ON scores(mode, score DESC)');
+
 const insertStmt = db.prepare(
-  'INSERT INTO scores (name, score, level, kills, ship) VALUES (?, ?, ?, ?, ?)'
+  'INSERT INTO scores (name, score, level, kills, ship, mode) VALUES (?, ?, ?, ?, ?, ?)'
 );
 
 const topStmt = db.prepare(
-  'SELECT name, score, level, kills, ship, created_at FROM scores ORDER BY score DESC LIMIT ?'
+  'SELECT name, score, level, kills, ship, created_at FROM scores WHERE mode = ? ORDER BY score DESC LIMIT ?'
 );
 
 const dupeStmt = db.prepare(
@@ -34,13 +40,13 @@ const dupeStmt = db.prepare(
    WHERE name = ? AND score = ? AND created_at > datetime('now', '-60 seconds')`
 );
 
-function insertScore(name, score, level, kills, ship) {
-  const info = insertStmt.run(name, score, level, kills, ship);
+function insertScore(name, score, level, kills, ship, mode) {
+  const info = insertStmt.run(name, score, level, kills, ship, mode);
   return info.lastInsertRowid;
 }
 
-function getTopScores(limit = 20) {
-  return topStmt.all(limit);
+function getTopScores(mode, limit = 20) {
+  return topStmt.all(mode, limit);
 }
 
 function isDuplicate(name, score) {

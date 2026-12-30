@@ -1,9 +1,13 @@
 // ═══════════════════════════════════════════════════════
-// UPGRADES - pick one of three after every swarm and boss
+// UPGRADES - the cards: pick one after every swarm and boss.
+// They last until the run ends. Some have to be unlocked in
+// the skill tree before they turn up (see skills.js).
 // Each has one or two tags. Many react to other tags, so two
 // ordinary picks can turn into something ridiculous.
 // Behaviour lives in combat.js and physics.js, keyed by id.
 // ═══════════════════════════════════════════════════════
+
+import { SKILLS } from './skills.js';
 
 export const TAGS = {
   FIRE:  '#ff7a2a',
@@ -27,7 +31,7 @@ export const UPGRADES = [
     desc: 'Burning enemies spread the fire when they die.' },
   { id: 'tesla', name: 'TESLA', tags: ['VOLT'], likes: ['VOLT', 'OIL'],
     desc: 'Every kill arcs lightning to 2 nearby enemies.' },
-  { id: 'conductor', name: 'CONDUCTOR', tags: ['VOLT', 'FIRE'], likes: ['OIL', 'VOLT'], needs: ['tesla', 'grazecoil', 'reactor'],
+  { id: 'conductor', name: 'CONDUCTOR', tags: ['VOLT', 'FIRE'], likes: ['OIL', 'VOLT'], needs: ['tesla', 'grazecoil', 'reactor', 'shockroll'],
     desc: 'Lightning hits 2 more targets and ignites oil.' },
   { id: 'grazecoil', name: 'GRAZE COIL', tags: ['VOLT'], likes: ['VOLT'],
     desc: 'Near misses zap the closest enemy.' },
@@ -41,7 +45,13 @@ export const UPGRADES = [
     desc: 'Shots bend toward enemies.' },
   { id: 'wingman', name: 'WINGMAN', tags: ['GUN'], likes: ['GUN', 'FIRE', 'OIL'],
     desc: 'A drone fights beside you with all your shot effects.' },
-  { id: 'siphon', name: 'SIPHON', tags: ['FUEL'], likes: ['FIRE', 'VOLT'], needs: ['incendiary', 'tesla', 'grazecoil', 'reactor'],
+  { id: 'payload', name: 'PAYLOAD', tags: ['BLAST', 'GUN'], likes: ['GUN', 'FIRE'],
+    desc: 'Every sixth shot is a rocket.' },
+  { id: 'splinter', name: 'SPLINTER', tags: ['GUN'], likes: ['FIRE', 'OIL', 'BLAST'],
+    desc: 'Kills throw two shards at the enemies behind.' },
+  { id: 'shockroll', name: 'SHOCK ROLL', tags: ['VOLT', 'COMBO'], likes: ['OIL', 'VOLT'],
+    desc: 'A barrel roll zaps the 3 closest enemies.' },
+  { id: 'siphon', name: 'SIPHON', tags: ['FUEL'], likes: ['FIRE', 'VOLT'], needs: ['incendiary', 'tesla', 'grazecoil', 'reactor', 'shockroll'],
     desc: 'Burning or shocked kills give 4x fuel.' },
   { id: 'octane', name: 'HIGH OCTANE', tags: ['FUEL', 'FIRE'], likes: ['FUEL'],
     desc: 'Above 60% fuel, your shots do 1.5x damage.' },
@@ -53,9 +63,17 @@ export const UPGRADES = [
     desc: 'Damage x1.15 for every different tag you own.' },
 ];
 
+// In the pool from the first run. The skill tree adds the rest.
+const LOCKED = new Set(SKILLS.flatMap(s => s.cards || []));
+export function cardPool(world) {
+  if (world.pure) return UPGRADES; // pure runs are the same for everyone
+  const open = new Set(SKILLS.flatMap(s => (world.skills[s.id] && s.cards) || []));
+  return UPGRADES.filter(u => !LOCKED.has(u.id) || open.has(u.id));
+}
+
 // Offered only when fewer than three real upgrades are left
 const FILLERS = [
-  { id: 'repair', name: 'REPAIR', tags: ['BLAST'], likes: [], filler: true, desc: 'Gain one life.' },
+  { id: 'repair', name: 'REPAIR', tags: ['BLAST'], likes: [], filler: true, desc: 'Win back one life.' },
   { id: 'refuel', name: 'FULL TANK', tags: ['FUEL'], likes: [], filler: true, desc: 'Fill your fuel to the top.' },
   { id: 'charges', name: 'CHARGES', tags: ['COMBO'], likes: [], filler: true, desc: 'Gain three free ability charges.' },
 ];
@@ -78,12 +96,15 @@ export function synergyWith(world, up) {
   return null;
 }
 
-export function rollUpgrades(world) {
-  const pool = UPGRADES.filter(u => !world.mods[u.id] && (!u.needs || u.needs.some(n => world.mods[n])));
+const available = (world) => cardPool(world).filter(u => !world.mods[u.id] && (!u.needs || u.needs.some(n => world.mods[n])));
+export const cardsLeft = (world) => available(world).length > 0;
+
+export function rollUpgrades(world, count = world.skills.widerChoice ? 4 : 3) {
+  const pool = available(world);
   const picks = [];
-  while (picks.length < 3 && pool.length) {
+  while (picks.length < count && pool.length) {
     // Never three of the same type
-    const sameTag = picks.length === 2 && picks[0].tags[0] === picks[1].tags[0] ? picks[0].tags[0] : null;
+    const sameTag = picks.map(u => u.tags[0]).find((t, i, all) => all.indexOf(t) !== i) || null;
     const options = pool.filter(u => u.tags[0] !== sameTag);
     if (!options.length) break;
     const weights = options.map(u => synergyWith(world, u) ? 1.7 : 1);
@@ -93,7 +114,7 @@ export function rollUpgrades(world) {
     picks.push(options[i]);
     pool.splice(pool.indexOf(options[i]), 1);
   }
-  for (const f of FILLERS) if (picks.length < 3) picks.push(f);
+  for (const f of FILLERS) if (picks.length < count) picks.push(f);
   return picks;
 }
 
@@ -101,7 +122,7 @@ export function applyUpgrade(world, players, up) {
   if (up.filler) {
     for (const p of players) {
       if (!p.alive) continue;
-      if (up.id === 'repair') p.lives++;
+      if (up.id === 'repair') p.lives = Math.min(p.lives + 1, p.maxLives);
       if (up.id === 'refuel') p.fuel = p.maxFuel;
       if (up.id === 'charges') p.bombs = Math.min(p.bombs + 3, 5);
     }

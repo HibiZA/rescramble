@@ -1,7 +1,7 @@
 import { WORLD_W, WORLD_ALT, PLAYER_Y, BACK_Y, C } from './constants.js';
 import {
   PLAYER, ENEMY_BULLET, FUEL, BOSS, ENEMIES, DAMAGE,
-  GRAZE, ROLL, SHORTCUT, ABILITY, OVERDRIVE, TELEGRAPH, PACING,
+  GRAZE, ROLL, SHORTCUT, ABILITY, OVERDRIVE, TELEGRAPH, PACING, RUN, SKILL,
 } from './gameconfig.js';
 import { createBullet, createPowerUp, createEnemy, SHIPS } from './entities.js';
 import { keys, touch, mouse, queued, clearQueued } from './input.js';
@@ -9,14 +9,15 @@ import { spawnParticles, spawnExplosion, spawnRing, spawnPopup } from './effects
 import {
   sfxShoot, sfxRocket, sfxExplosion, sfxPowerup, sfxBomb, sfxFuelWarning, sfxFuelPickup,
   sfxBossExplosion, resetBossDeathPitch, sfxGraze, sfxDenied, sfxOverdrive, sfxOverdriveBeep,
-  sfxRoll, sfxPerfect, sfxCharge, sfxArmorHit, sfxEnemyShoot, sfxFlyby, sfxLock, setMusicIntensity,
+  sfxRoll, sfxPerfect, sfxSalvage, sfxCharge, sfxArmorHit, sfxEnemyShoot, sfxFlyby, sfxLock, setMusicIntensity,
 } from './audio.js';
 import { scaleEnemy, enterRest } from './level.js';
 import {
   isInvulnerable, centerX, centerY, centerOf, distance, heard, comboMult, holdCombo, addScore, nearestPlayer,
   damageEnemy, damageBoss, killEnemy, explode, zap, hurtPlayer, destroyPlayer,
 } from './combat.js';
-import { pickWeaponKind, resetDrops } from './drops.js';
+import { pickWeaponKind, dropSalvage, resetDrops } from './drops.js';
+import { routeValue } from './routes.js';
 import { TUNNEL_X, TUNNEL_ALT } from './shortcut.js';
 import { shotDamageMult } from './upgrades.js';
 
@@ -47,6 +48,7 @@ export function activateAbility(player, world, players) {
   world.bombSlowMo = 18;
   if (world.mods.reactor) zap(world, players, { x, y: y - 120, alt }, 6, 2, player, 0, 480);
 
+  const strong = !!world.skills.amplifier;
   switch (SHIPS[player.shipType || 0].bombName) {
     case 'EMP BLAST': {
       // Destroy all enemy shots + damage all enemies for 2
@@ -56,23 +58,24 @@ export function activateAbility(player, world, players) {
         spawnParticles(b.x, b.y, b.alt, '#5ab8ff', 3, 2);
         return false;
       });
-      for (const e of [...world.enemies]) if (e.alive) damageEnemy(world, players, e, 2, player);
+      for (const e of [...world.enemies]) if (e.alive) damageEnemy(world, players, e, strong ? 6 : 2, player);
       break;
     }
     case 'SONIC DASH':
       // Invincible + 3x speed + rams whatever is close for 2 seconds
-      world.bombEffect = { type: 'sonic_dash', timer: 120, playerId: player.id };
-      player.invincibleTimer = Math.max(player.invincibleTimer, 120);
+      startEffect(world, 'sonic_dash', strong ? 210 : 120, player);
+      player.invincibleTimer = Math.max(player.invincibleTimer, strong ? 210 : 120);
       spawnRing(x, y - 60, alt, 240, '#ffc23d', 24);
       break;
     case 'WALL':
       // Barrier ahead of the ship that stops shots for 5 seconds
-      world.bombEffect = { type: 'wall', timer: 300, y: PLAYER_Y - 130 };
+      startEffect(world, 'wall', strong ? 540 : 300, null);
       break;
     case 'MEGA BURST': {
-      // 20 heavy shots in a widening cone
-      for (let i = 0; i < 20; i++) {
-        const a = i / 20 * Math.PI * 2 * 3, r = 0.3 + i * 0.11;
+      // Heavy shots in a widening cone
+      const n = strong ? 40 : 20;
+      for (let i = 0; i < n; i++) {
+        const a = i / 20 * Math.PI * 2 * 3, r = 0.3 + i * 2.2 / n;
         world.bullets.push(createBullet(x, y - 10, alt, Math.cos(a) * r, -PLAYER.bulletSpeed, Math.sin(a) * r, 'player', 3));
       }
       spawnRing(x, y - 80, alt, 260, '#ff5560', 24);
@@ -80,15 +83,19 @@ export function activateAbility(player, world, players) {
     }
     case 'VOID':
       // All enemies freeze for 3 seconds, player untouchable
-      world.bombEffect = { type: 'void', timer: 180, playerId: player.id };
-      player.invincibleTimer = Math.max(player.invincibleTimer, 180);
+      startEffect(world, 'void', strong ? 300 : 180, player);
+      player.invincibleTimer = Math.max(player.invincibleTimer, strong ? 300 : 180);
       spawnRing(x, y - 100, alt, 520, '#b57bff', 40, true);
       break;
   }
 }
 
+function startEffect(world, type, frames, player) {
+  world.bombEffect = { type, timer: frames, length: frames, playerId: player ? player.id : -1, y: PLAYER_Y - 130 };
+}
+
 function startOverdrive(p, world) {
-  p.overdrive = OVERDRIVE.duration;
+  p.overdrive = p.overdriveMax = OVERDRIVE.duration + (world.skills.overclock ? SKILL.overclockFrames : 0);
   world.screenFlash = 8;
   sfxOverdrive();
   setMusicIntensity(3);
@@ -142,7 +149,9 @@ export function updatePlayer(p, world, coopMode, players) {
   // Ease toward the wanted velocity so the view never jerks
   const len = Math.hypot(ix, ia);
   if (len > 1) { ix /= len; ia /= len; }
-  if (roll) startRoll(p, roll === 2 ? Math.sign(ix) || p.rollDir : roll);
+  if (roll && startRoll(p, roll === 2 ? Math.sign(ix) || p.rollDir : roll, world) && world.mods.shockroll) {
+    zap(world, players, { ...centerOf(p), y: p.y - 60 }, 3, 2, p, 0, 420);
+  }
   if (p.rollTimer > 0) p.rollTimer--;
   else if (p.rollCooldown > 0) p.rollCooldown--;
   // A roll also carries you sideways, but only if you are steering that way:
@@ -186,14 +195,17 @@ export function updatePlayer(p, world, coopMode, players) {
   collectPowerups(p, world);
 }
 
-function startRoll(p, dir) {
-  if (p.rollTimer > 0 || p.rollCooldown > 0) return;
+function startRoll(p, dir, world) {
+  if (p.rollTimer > 0 || p.rollCooldown > 0) return false;
   p.rollTimer = ROLL.frames;
-  p.rollCooldown = ROLL.cooldown;
+  p.rollCooldown = rollCooldown(world);
   p.rollDir = dir;
   p.rollPerfect = false;
   sfxRoll({ pan: dir * 0.4, near: 1 });
+  return true;
 }
+export const rollCooldown = (world) => world.skills.tightRoll ? SKILL.tightRollCooldown : ROLL.cooldown;
+export const perfectFrames = (world) => world.skills.steadyHands ? SKILL.steadyFrames : ROLL.perfectFrames;
 
 // The target under the crosshair. Shots bend toward it, so rough aim still counts.
 function updateLock(p, world) {
@@ -222,7 +234,8 @@ const SPREAD = [[1, 0], [0, 1], [0.8, 0.8]];
 function fireWeapons(p, world) {
   const x = centerX(p), y = p.y;
   const mult = shotDamageMult(world, p) * (p.overdrive > 0 ? OVERDRIVE.shotDamage : 1);
-  if (p.fireCooldown <= 0) {
+  const volley = p.fireCooldown <= 0;
+  if (volley) {
     const dmg = (DAMAGE.playerBullet + (p.damageBonus || 0)) * mult;
     const shoot = (sx, sy, salt, vx, valt, side) => {
       const b = createBullet(sx, sy, salt, vx, -PLAYER.bulletSpeed, valt, 'player', dmg);
@@ -249,14 +262,15 @@ function fireWeapons(p, world) {
     p.fireCooldown = Math.max(2, Math.floor(PLAYER.fireRate / rate));
   }
   // Rockets: separate slower cooldown (3x bullet rate)
-  if (p.hasRocket && p.rocketCooldown <= 0) {
+  const launch = () => {
     const r = createBullet(x, y, p.alt, 0, -PLAYER.bulletSpeed * 0.7, 0, 'player', DAMAGE.rocketDirect * mult, true);
     r.target = p.lock;
     r.side = p.gunSide * 1.6;
     world.bullets.push(r);
     sfxRocket();
-    p.rocketCooldown = PLAYER.rocketFireRate;
-  }
+  };
+  if (p.hasRocket && p.rocketCooldown <= 0) { launch(); p.rocketCooldown = PLAYER.rocketFireRate; }
+  if (volley && world.mods.payload && ++p.shotCount % 6 === 0) launch();
 }
 
 function burnFuel(p, world) {
@@ -266,7 +280,7 @@ function burnFuel(p, world) {
   } else if (p.overdrive <= 0) {
     const burnExtra = Math.max(0, world.difficulty - FUEL.burnRateScaleStart) * FUEL.burnRateScale;
     const rest = world.phase === 'rest' ? PACING.restFuelMult : 1;
-    p.fuel -= (FUEL.burnRate + burnExtra) * (p.fuelBurnMult || 1.0) * rest;
+    p.fuel -= (FUEL.burnRate + burnExtra) * (p.fuelBurnMult || 1.0) * rest * routeValue(world, 'burn');
   }
   if (p.fuel <= 0) {
     p.fuel = 0;
@@ -290,6 +304,7 @@ function collectPowerups(p, world) {
   for (const pu of world.powerups) {
     if (!pu.alive || Math.abs(pu.y - p.y) > pu.h || Math.abs(pu.x - centerX(p)) > pu.w || Math.abs(pu.alt - p.alt) > pu.vh * 1.6) continue;
     pu.alive = false;
+    if (pu.kind === 'salvage') { collectSalvage(world, p, pu); continue; }
     const color = pu.kind === 'fuel' ? '#ffc53d' : C.powerup;
     spawnParticles(pu.x, pu.y - 40, pu.alt, color, 10, 3);
     if (POWERUP_LABEL[pu.kind]) world.notice = { text: POWERUP_LABEL[pu.kind], color, timer: 50 };
@@ -305,6 +320,15 @@ function collectPowerups(p, world) {
     }
     sfxPowerup();
   }
+}
+
+function collectSalvage(world, p, pu) {
+  world.salvage += pu.value;
+  world.salvageStreak = world.salvageStreakTimer > 0 ? world.salvageStreak + 1 : 0;
+  world.salvageStreakTimer = 60;
+  spawnParticles(pu.x, pu.y - 40, pu.alt, '#ff9d5c', 6, 3);
+  spawnPopup(`+${pu.value}`, pu.x, PLAYER_Y - 60, pu.alt + 18, '#ffb07a', 17);
+  sfxSalvage(world.salvageStreak);
 }
 
 // Do two boxes overlap in all three directions? extra widens the first one.
@@ -385,7 +409,7 @@ function moveEnemy(world, players, e, slow) {
 
   if (e.isSpawner && --e.spawnTimer <= 0) {
     e.spawnTimer = e.spawnRate;
-    const child = scaleEnemy(createEnemy('small', centerX(e) - 23, e.y + e.h, e.alt), world.difficulty);
+    const child = scaleEnemy(world, createEnemy('small', centerX(e) - 23, e.y + e.h, e.alt));
     child.pattern = 'zigzag';
     child.patternData = { amp: 60, ampAlt: 40, freq: 0.014, phase: 0 };
     world.enemies.push(child);
@@ -468,12 +492,12 @@ function enemyFire(world, players, e) {
   e.charge = e.fireCooldown < TELEGRAPH.enemyCharge ? 1 - e.fireCooldown / TELEGRAPH.enemyCharge : 0;
   if (e.fireCooldown > 0) return;
   const cfg = ENEMIES[e.enemyType];
-  e.fireCooldown = (cfg.fireCooldownMin + Math.random() * (cfg.fireCooldownMax - cfg.fireCooldownMin)) * Math.max(0.55, 1 - world.difficulty * 0.012);
+  e.fireCooldown = (cfg.fireCooldownMin + Math.random() * (cfg.fireCooldownMax - cfg.fireCooldownMin)) * Math.max(ENEMY_BULLET.minPause, 1 - world.difficulty * ENEMY_BULLET.ratePerLevel) / routeValue(world, 'fireRate');
   e.charge = 0;
   const target = nearestPlayer(players, centerX(e));
   const from = { x: centerX(e), y: e.y + e.h, alt: e.alt };
   const miss = () => (Math.random() - 0.5) * 2 * ENEMY_BULLET.aimError;
-  const speed = Math.min(ENEMY_BULLET.maxSpeed, ENEMY_BULLET.speed + world.difficulty * ENEMY_BULLET.speedPerLevel);
+  const speed = Math.min(ENEMY_BULLET.maxSpeed, ENEMY_BULLET.speed + world.difficulty * ENEMY_BULLET.speedPerLevel) * routeValue(world, 'shotSpeed');
   const lead = world.difficulty >= ENEMY_BULLET.leadFrom ? Math.random() * 28 : 0; // frames of movement to anticipate
   const x = clamp(centerX(target) + target.vx * lead, 10, WORLD_W - 10) + miss(), alt = clamp(target.alt + target.valt * lead, 10, WORLD_ALT) + miss();
   for (const off of e.enemyType === 'big' ? [-70, 0, 70] : [0]) shootAt(world, from, x + off, alt, speed);
@@ -571,7 +595,7 @@ function bossStrike(world, boss, from) {
   const every = boss.attack === 'aimed' ? (boss.tier >= 3 ? 7 : 10) : boss.attack === 'ring' ? 44 : 28 / boss.tier + 7;
   if (t % Math.round(every) !== 0) return;
   const wave = t / Math.round(every);
-  const speed = ENEMY_BULLET.speed * (boss.attack === 'aimed' ? 1.35 : 0.95);
+  const speed = ENEMY_BULLET.speed * (boss.attack === 'aimed' ? 1.35 : 0.95) * routeValue(world, 'shotSpeed');
   for (const p of bossPattern(boss, wave)) shootAt(world, from, p.x, p.alt, speed);
   sfxEnemyShoot(heard(from.x, from.y));
 }
@@ -607,8 +631,13 @@ function updateBossDeath(world, players, boss) {
   spawnPopup(`+${points}`, x, y, alt, '#ffe14d', 34);
   world.enemiesKilled += 10;
   world.powerups.push(createPowerUp(x, y, alt, pickWeaponKind(scorer)));
+  // Salvage bursts out of the wreck in a wide ring
+  for (let i = 0; i < RUN.bossChunks; i++) {
+    const a = i / RUN.bossChunks * Math.PI * 2;
+    dropSalvage(world, WORLD_W / 2 + Math.cos(a) * 120, y - 20 * (i % 3), WORLD_ALT / 2 + Math.sin(a) * 70, RUN.bossChunkMult, true);
+  }
   world.boss = null;
-  enterRest(world);
+  enterRest(world, true);
 }
 
 // ── Update Hazards (unkillable obstacles) ──
@@ -707,15 +736,16 @@ export function updateBullets(world, players) {
 
 // Pickups drift in, and the ship pulls them the last stretch
 function updatePowerups(world, players) {
+  const { magnet } = world.skills, reach = magnet ? SKILL.magnetReach : 170, from = magnet ? SKILL.magnetFrom : 330, pull = magnet ? SKILL.magnetPull : 0.045;
   const speed = world.tunnel ? world.ground : 2.4 + (players.some(p => p.overdrive > 0) ? OVERDRIVE.rush : 0);
   for (const pu of world.powerups) {
     if (!pu.alive) continue;
     pu.y += speed;
     pu.bobTime += 0.06;
     const p = nearestPlayer(players, pu.x);
-    if (p.alive && pu.y > PLAYER_Y - 330) {
+    if (p.alive && pu.y > PLAYER_Y - from) {
       const dx = centerX(p) - pu.x, da = p.alt - pu.alt;
-      if (Math.hypot(dx, da) < (world.tunnel ? 60 : 170)) { pu.x += dx * 0.045; pu.alt += da * 0.045; }
+      if (Math.hypot(dx, da) < (world.tunnel ? 60 : reach)) { pu.x += dx * pull; pu.alt += da * pull; }
     }
     if (pu.y > BACK_Y) pu.alive = false;
   }
@@ -726,7 +756,7 @@ function steer(world, b) {
   const t = b.target;
   if (!t.alive || t === b.last || t.y > b.y) { b.target = null; return; }
   const time = Math.max(3, (b.y - centerY(t)) / (-b.vy + 2));
-  const pull = b.reflected ? 2 : PLAYER.aimPull * (world.mods.seeker ? 2 : 1), max = b.reflected ? 14 : world.mods.seeker ? 7 : 3;
+  const pull = b.reflected || b.homing ? 2 : PLAYER.aimPull * (world.mods.seeker ? 2 : 1), max = b.reflected || b.homing ? 14 : world.mods.seeker ? 7 : 3;
   b.vx = clamp(b.vx + clamp((centerX(t) + t.vx * time - b.x) / time - b.vx, -pull, pull), -max, max) || 0;
   b.valt = clamp(b.valt + clamp((t.alt + t.valt * time - b.alt) / time - b.valt, -pull, pull), -max, max) || 0;
 }
@@ -755,7 +785,7 @@ function playerBulletHits(world, players, b, status) {
       return;
     }
     if (b.pierce > 0) { b.pierce--; b.last = e; } else b.alive = false;
-    damageEnemy(world, players, e, b.damage, scorer, status);
+    damageEnemy(world, players, e, b.damage, scorer, b.depth ? { ...status, depth: b.depth } : status);
     if (e.alive) spawnParticles(x, y, alt, '#ffffff', 2, 2.5);
     if (!b.alive) return;
   }
@@ -791,7 +821,7 @@ function enemyBulletCrosses(world, players, b) {
     const dx = Math.abs(b.x - centerX(p)) - p.w / 2 - 3, da = Math.abs(b.alt - p.alt) - p.vh - 3;
     if (p.rollTimer > 0) {
       const age = ROLL.frames - p.rollTimer;
-      if (age <= ROLL.perfectFrames && Math.hypot(b.x - centerX(p), b.alt - p.alt) < ROLL.perfectRadius) { reflect(world, p, b); return; }
+      if (age <= perfectFrames(world) && Math.hypot(b.x - centerX(p), b.alt - p.alt) < ROLL.perfectRadius) { reflect(world, p, b); return; }
       if (dx < ROLL.guard && da < ROLL.guard) {
         b.alive = false;
         spawnParticles(b.x, PLAYER_Y - 12, b.alt, '#ffffff', 5, 4);
@@ -874,7 +904,7 @@ function contactDamage(world, players) {
 }
 
 // ── Reset module-scoped state between games ──
-export function resetPhysicsState() {
-  resetDrops();
+export function resetPhysicsState(now) {
+  resetDrops(now);
   clearQueued();
 }

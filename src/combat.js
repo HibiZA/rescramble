@@ -5,13 +5,15 @@
 // ═══════════════════════════════════════════════════════
 
 import { C, WORLD_W, PLAYER_Y } from './constants.js';
-import { PLAYER, COMBO, BOSS, ENEMIES } from './gameconfig.js';
-import { SHIPS } from './entities.js';
+import { PLAYER, COMBO, BOSS, ENEMIES, SKILL } from './gameconfig.js';
+import { SHIPS, createBullet } from './entities.js';
 import { spawnParticles, spawnExplosion, spawnRing, spawnArc, spawnPopup } from './effects.js';
 import { rollDrops } from './drops.js';
+import { routeValue } from './routes.js';
+import { shotDamageMult } from './upgrades.js';
 import {
   sfxHit, sfxExplosion, sfxPlayerHit, sfxBossExplosion, resetBossDeathPitch, setMusicIntensity,
-  sfxArmorHit, sfxComboStep, sfxComboTier, sfxComboLost, sfxZap, sfxShield,
+  sfxArmorHit, sfxComboStep, sfxComboTier, sfxComboLost, sfxZap, sfxShield, sfxSecondWind,
 } from './audio.js';
 
 const BURN_FRAMES = 130;
@@ -77,7 +79,7 @@ export function breakCombo(world) {
   world.combo.timer = 0;
 }
 export function addScore(world, player, points) {
-  const total = Math.round(points * comboMult(world));
+  const total = Math.round(points * comboMult(world) * routeValue(world, 'score'));
   if (player) player.score += total;
   return total;
 }
@@ -132,11 +134,28 @@ export function killEnemy(world, players, e, scorer, depth = 0) {
   if (mods.warheads) later(world, 5, () => {
     explode(world, players, at, burning ? 150 : 85, burning ? 2 : 1, scorer, { fire: burning, depth: depth + 1 });
   });
+  if (mods.splinter) splinter(world, e, at, depth, scorer);
   if (mods.tesla) later(world, 4, () => zap(world, players, at, 2, 1, scorer, depth + 1));
   if (mods.wildfire && burning) later(world, 6, () => {
     spawnRing(x, y, alt, 160, '#ff7a2a', 18);
     for (const o of world.enemies) if (o.alive && distance(centerOf(o), at) < 160) o.burn = BURN_FRAMES;
   });
+}
+
+// Shards fly on to whatever is behind the kill, and past it if nothing is
+function splinter(world, e, at, depth, scorer) {
+  const behind = world.enemies
+    .filter(o => o.alive && o !== e && o.y > -30 && o.y < at.y - 30)
+    .sort((a, b) => distance(centerOf(a), at) - distance(centerOf(b), at));
+  for (const side of [-1, 1]) {
+    const target = behind[side < 0 ? 0 : 1] || behind[0] || null;
+    const shard = createBullet(at.x, at.y, at.alt, side * 1.4, -PLAYER.bulletSpeed, 0, 'player', scorer ? shotDamageMult(world, scorer) : 1);
+    shard.target = target;
+    shard.last = e;
+    shard.depth = depth + 1;
+    shard.homing = true;
+    world.bullets.push(shard);
+  }
 }
 
 function later(world, delay, fn) { world.queue.push({ delay, fn }); }
@@ -222,7 +241,7 @@ export function hurtPlayer(world, players, p, cause, loseUpgrade = false) {
   breakCombo(world);
   sfxPlayerHit();
   world.hurtFlash = 24;
-  if (loseUpgrade) {
+  if (loseUpgrade && !world.skills.hardpoints) {
     if (p.rapidLevel > 0) p.rapidLevel--;
     else if (p.hasRocket) p.hasRocket = false;
     else if (p.spreadLevel > 0) p.spreadLevel--;
@@ -233,6 +252,7 @@ export function hurtPlayer(world, players, p, cause, loseUpgrade = false) {
 }
 
 export function destroyPlayer(world, p, cause) {
+  if (world.secondWind) { secondWind(world, p); return; }
   p.alive = false;
   p.lives = 0;
   world.deathCause = cause;
@@ -242,6 +262,22 @@ export function destroyPlayer(world, p, cause) {
   spawnExplosion(x, y - 20, alt, 110, '#ff9a3c');
   spawnRing(x, y, alt, 260, playerColor(p), 40);
   spawnParticles(x, y - 20, alt, playerColor(p), 40, 7);
+}
+
+// Once per run, from the skill tree
+function secondWind(world, p) {
+  world.secondWind = false;
+  p.lives = Math.max(p.lives, 1); // running dry does not cost the others
+  p.fuel = Math.max(p.fuel, p.maxFuel * SKILL.secondWindFuel);
+  p.invincibleTimer = SKILL.secondWindInvinc;
+  world.bullets = world.bullets.filter(b => b.owner !== 'enemy');
+  world.banner = { text: 'SECOND WIND', sub: 'THAT WAS THE ONLY ONE', color: '#ffe14d', timer: 100 };
+  world.screenFlash = 14;
+  world.hitStop = 10;
+  const { x, y, alt } = centerOf(p);
+  spawnRing(x, y - 40, alt, 420, '#ffe14d', 45);
+  spawnRing(x, y - 40, alt, 240, '#ffffff', 30);
+  sfxSecondWind();
 }
 
 export function playerColor(p) {

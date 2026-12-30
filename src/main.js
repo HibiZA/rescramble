@@ -1,24 +1,30 @@
 import { canvas, ctx, viewBounds } from './canvas.js';
 import { pressed, endInputFrame, taps, touch, pointer, clearQueued } from './input.js';
 import { createPlayer, SHIPS } from './entities.js';
-import { createWorld, finishOffer } from './level.js';
+import { createWorld, startRun, nextLandscape, finishOffer, countPicks, offerBonus } from './level.js';
 import { resetPhysicsState } from './physics.js';
 import { clearEffects, updateEffects } from './effects.js';
 import { stepWorld } from './sim.js';
-import { rollUpgrades, applyUpgrade } from './upgrades.js';
-import { loadProgress, updateProgress, loadName, saveName } from './progress.js';
+import { rollUpgrades, applyUpgrade, cardsLeft, UPGRADE_BY_ID } from './upgrades.js';
+import { loadProgress, updateProgress, addSalvage, buySkill, changeProgress, loadPure, savePure, loadThreat, saveThreat, maxThreat, loadName, saveName } from './progress.js';
+import { saveRun, loadRun, clearRun, holdsRun } from './savedrun.js';
+import { SKILL_BY_ID, applySkill, skillSet, canBuy, wallet, prices } from './skills.js';
+import { rollRoutes, addRoute } from './routes.js';
+import { RUN, THREAT } from './gameconfig.js';
 import { GameScene } from './gfx/scene.js';
 import * as ui from './ui.js';
+import * as bay from './ui-hangar.js';
 import {
-  sfxMenuSelect, sfxUpgrade, sfxDenied, setEngine, setBiome, resumeAudio, startMusic, stopMusic, setMusicIntensity, toggleMute, isMuted,
+  sfxMenuSelect, sfxUpgrade, sfxDenied, sfxSkill, sfxRepair, sfxReroll, sfxRoute, sfxLaunch, sfxVictory, setHangar, setEngine, setBiome, resumeAudio, startMusic, stopMusic, setMusicIntensity, toggleMute, isMuted,
 } from './audio.js';
 import { submitScore, fetchScores, requestToken } from './leaderboard.js';
 
 const TICK = 1000 / 60;     // fixed 60hz physics
+const LAUNCH_TIME = 0.9;    // seconds from the pad to the open sky
 const showFps = new URLSearchParams(location.search).has('fps');
 
 let scene = null;
-let state = 'menu';         // menu, playing, upgrade, paused, help, gameover, name, scores
+let state = 'menu';         // menu, playing, upgrade, victory, hangar, launch, tree, paused, help, gameover, name, scores
 let helpFrom = 'menu';
 let helpPage = 0;
 let coopMode = false;
@@ -38,52 +44,224 @@ let selectedShip = 0;
 let shipSwap = 1;           // seconds since the menu ship changed
 let offers = [];
 let offerIndex = 1;
+let offerFrom = 'playing';  // where the card pick returns to
+let pure = loadPure();      // next run without the skill tree
+let threat = loadThreat(progress); // how hard the next run is, opened by winning
+let saved = null;           // run waiting in the hangar, shown on the menu
+let stay = null;            // this hangar stop: { routes, dealt }
+let routeIndex = 0;
+let treeFrom = 'menu';
+let treeSkill = 'headStart';
+let scrapArmed = -9;       // when the first press on 'scrap this run' came
+let bought = null;          // last skill bought, for the flash
 let run = null;             // summary of the finished run
 let nameInput = '';
 let menuScores = [];
 let boardScores = [];
 let boardStatus = 'idle';
+let boardMode = 'skills';
 
 function setState(next) { state = next; stateAge = 0; }
-const refreshMenuScores = () => fetchScores().then(s => { menuScores = s || []; });
+const modeName = (isPure) => isPure ? 'pure' : 'skills';
+function refreshMenuScores() {
+  const mode = modeName(pure);
+  return fetchScores(mode).then(s => { if (mode === modeName(pure)) menuScores = s || []; });
+}
 const unlocked = () => progress.unlockedShips.includes(selectedShip);
 
 function startGame(coop) {
+  bankSalvage(); // from a run given up halfway
+  clearRun();
+  saved = null;
+  progress = loadProgress();
   resetPhysicsState();
   clearEffects();
   requestToken(); // session token for the leaderboard
   coopMode = coop;
   players = [createPlayer(0, coop ? 160 : 226, 130, selectedShip)];
   if (coop) players.push(createPlayer(1, 292, 130, 0));
-  world = createWorld();
+  world = createWorld({ skills: skillSet(progress.skills), pure, threat });
+  startRun(world, players);
+  takeOff();
+}
+
+// Into the canyon, from the menu or out of the hangar
+function takeOff() {
+  scene.enterLandscape(world.route.landscape);
   deathTimer = -1;
   slowMo = 1;
   accumulator = 0;
   startTimer = 60;
+  setHangar(false);
   startMusic();
   setMusicIntensity(1);
   setState('playing');
 }
 
-function goToMenu() {
-  stopMusic();
+// Salvage is yours the moment you pick it up. This writes it down.
+function bankSalvage() {
+  if (!world || world.salvage === world.banked) return;
+  progress = addSalvage(world.salvage - world.banked);
+  world.banked = world.salvage;
+}
+window.addEventListener('pagehide', bankSalvage);
+document.addEventListener('visibilitychange', () => { if (document.hidden) bankSalvage(); });
+
+function spend(amount) {
+  world.spent += amount;
+  progress = addSalvage(-amount);
+}
+
+// ── Hangar ──
+function landscapeCleared() {
+  bankSalvage();
   clearEffects();
+  for (const p of players) if (!p.alive) { p.alive = true; p.lives = 1; } // the crew pulls a lost wingmate out
+  const cleared = world.sector + 1;
+  if (cleared !== RUN.landscapes) { enterHangar(); return; }
+  world.won = true;
+  world.salvage += RUN.winSalvage;
+  bankSalvage();
+  players.find(p => p.alive).score += RUN.winScore;
+  progress = changeProgress(p => { p.wins++; p.bestLandscape = Math.max(p.bestLandscape, cleared); });
+  run = { score: totalScore(), cleared, visited: world.visited, wins: progress.wins, bonus: RUN.winSalvage, harder: progress.wins <= THREAT.max && !world.pure };
+  hangarSound();
+  sfxVictory();
+  stay = { routes: rollRoutes(world), dealt: false };
+  keepRun(true); // a win is safe even if the window closes now
+  setState('victory');
+}
+
+function enterHangar() {
+  stay = { routes: rollRoutes(world), dealt: false };
+  routeIndex = 0;
+  hangarSound();
+  keepRun(true);
+  setState('hangar');
+}
+function hangarSound() {
+  startMusic();
+  setMusicIntensity(0);
+  setBiome(world.route.landscape);
+  setHangar(true);
+}
+const keepRun = (fresh) => saveRun({ world, players, coop: coopMode, hangar: stay }, fresh);
+// Another tab has opened this run since: it lives there now
+function stillOurs() {
+  if (holdsRun()) return true;
+  sfxDenied();
+  goToMenu();
+  return false;
+}
+function repair() {
+  if (!stillOurs()) return;
+  const p = players.filter(o => o.alive && o.lives < o.maxLives).sort((a, b) => a.lives - b.lives)[0], cost = prices(world).repair;
+  if (!p || wallet(world, progress) < cost) { sfxDenied(); return; }
+  spend(cost);
+  p.lives++;
+  world.repairs++;
+  sfxRepair();
+  keepRun();
+}
+
+function buyCard() {
+  if (!stillOurs()) return;
+  const cost = prices(world).dealer;
+  if (!world.skills.dealer || stay.dealt || !cardsLeft(world) || wallet(world, progress) < cost) { sfxDenied(); return; }
+  spend(cost);
+  stay.dealt = true;
+  offerBonus(world);
+  openOffer('hangar');
+}
+
+function launch() {
+  if (!stillOurs()) return;
+  clearRun();
+  sfxLaunch();
+  setState('launch');
+}
+
+function leaveHangar() {
+  resetPhysicsState(world.ticks);
+  clearEffects();
+  nextLandscape(world, players, stay.routes[routeIndex]);
+  takeOff();
+}
+
+// Back to a run that was left in the hangar
+function continueRun() {
+  saved = loadRun(); // as it is now, not as it was when the menu opened
+  if (!saved) { sfxDenied(); return; }
+  ({ world, players, coop: coopMode, hangar: stay } = saved);
+  saved = null;
+  routeIndex = 0;
+  progress = loadProgress();
+  // Retry after this run means this ship and these rules again
+  selectedShip = players[0].shipType || 0;
+  pure = world.pure;
+  if (!pure) threat = Math.min(world.threat, maxThreat(progress));
+  if (!world.pure) for (const id of progress.skills) if (!world.skills[id]) applySkill(id, world, players); // bought from the menu since
+  addRoute(world, stay.routes);
+  hangarSound();
+  keepRun(true);
+  setState('hangar');
+  if (stay.offer) { offerBonus(world); openOffer('hangar', stay.offer); } // paid for, not picked yet
+}
+
+// Giving up the saved run takes two presses, and what it achieved still counts
+function scrapSaved() {
+  sfxMenuSelect();
+  if (time - scrapArmed > 4) { scrapArmed = time; return; }
+  scrapArmed = -9;
+  saved = loadRun();
+  if (saved) progress = updateProgress(saved.players, saved.world).progress;
+  clearRun();
+  saved = null;
+}
+
+// ── Skill tree ──
+function openTree() { treeFrom = state; bought = null; sfxMenuSelect(); setState('tree'); }
+
+function buySelected() {
+  if (!canBuy(SKILL_BY_ID[treeSkill], loadProgress())) { sfxDenied(); return; }
+  progress = buySkill(treeSkill);
+  bought = { id: treeSkill, at: time };
+  sfxSkill();
+  if (treeFrom === 'hangar' && !world.pure) { applySkill(treeSkill, world, players); addRoute(world, stay.routes); keepRun(); }
+}
+
+function goToMenu() {
+  bankSalvage();
+  stopMusic();
+  setHangar(false);
+  clearEffects();
+  scene.enterLandscape(0);
+  world = null;
+  saved = loadRun();
+  progress = loadProgress();
   refreshMenuScores();
   setState('menu');
 }
 
 function openHelp() { helpFrom = state; helpPage = 0; setState('help'); }
 
-function finishRun() {
+const totalScore = () => players.reduce((s, p) => s + p.score, 0);
+
+// ended: the pilot stopped in the hangar instead of being shot down
+function finishRun(ended = false) {
+  bankSalvage();
+  clearRun();
   stopMusic();
+  setHangar(false);
   const result = updateProgress(players, world);
   progress = result.progress;
   const boss = world.boss;
   run = {
-    score: players.reduce((s, p) => s + p.score, 0),
+    score: totalScore(),
+    ended, won: world.won, cleared: world.sector + (world.bossDown ? 1 : 0), salvage: world.salvage, mode: modeName(world.pure),
     level: world.difficulty, kills: world.enemiesKilled, time: world.gameTimer,
     ship: SHIPS[players[0].shipType || 0].name,
-    cause: world.deathCause, bestCombo: world.combo.best, grazes: world.stats.grazes, perfects: world.stats.perfects,
+    cause: ended ? (world.won ? 'RUN COMPLETE' : 'RUN ENDED') : world.deathCause, bestCombo: world.combo.best, grazes: world.stats.grazes, perfects: world.stats.perfects,
     boss: boss && boss.alive && boss.entered ? { ratio: boss.hp / boss.maxHp } : null,
     prevTime: result.previous.bestTime, prevScore: result.previous.highScore, unlocks: result.newUnlocks,
   };
@@ -104,26 +282,57 @@ function tickPlaying() {
   }
   if (deathTimer < 0) {
     if (world.bombSlowMo > 0) slowMo = --world.bombSlowMo > 0 ? 0.4 : 1;
-    if (world.offerReady) openOffer();
+    if (world.offerReady) openOffer('playing');
+    else if (world.cleared) landscapeCleared();
   } else {
     slowMo = Math.min(1, slowMo + 0.02);
     if (--deathTimer <= 0) finishRun();
   }
 }
 
-function openOffer() {
-  offers = rollUpgrades(world);
+// cards: ids of an offer that was already on the table
+function openOffer(from, cards) {
+  offerFrom = from;
+  world.picksLeft = countPicks(world);
+  offers = cards ? cards.map(id => UPGRADE_BY_ID[id]) : rollUpgrades(world);
+  rememberOffer();
   offerIndex = 1;
   sfxUpgrade();
   setState('upgrade');
 }
 
+// A bought card is saved with its choices, so reloading does not deal new ones
+function rememberOffer() {
+  if (offerFrom !== 'hangar') return;
+  stay.offer = offers.map(o => o.id);
+  keepRun();
+}
+
 function takeOffer(i) {
-  applyUpgrade(world, players, offers[i]);
-  finishOffer(world);
-  world.banner = { text: offers[i].name, sub: 'INSTALLED', color: '#7dffc4', timer: 70 };
+  const card = offers[i];
+  applyUpgrade(world, players, card);
   sfxUpgrade();
+  if (--world.picksLeft > 0 && offers.length > 1) {
+    offers.splice(i, 1);
+    offerIndex = Math.min(offerIndex, offers.length - 1);
+    setState('upgrade');
+    return;
+  }
+  finishOffer(world);
+  if (offerFrom === 'hangar') { stay.offer = null; keepRun(); setState('hangar'); return; }
+  world.banner = { text: card.name, sub: 'INSTALLED', color: '#7dffc4', timer: 70 };
   setState('playing');
+}
+
+function swapOffer() {
+  if (world.rerolls <= 0) { sfxDenied(); return; }
+  world.rerolls--;
+  const last = new Set(offers.map(o => o.id));
+  // Prefer cards that were not just on the table
+  for (let i = 0; i < 8; i++) { offers = rollUpgrades(world, offers.length); if (!offers.some(o => last.has(o.id))) break; }
+  rememberOffer();
+  sfxReroll();
+  setState('upgrade');
 }
 
 async function submitRun() {
@@ -132,9 +341,15 @@ async function submitRun() {
   boardScores = [];
   boardStatus = 'loading';
   setState('scores');
-  const saved = await submitScore(name, run.score, run.level, run.kills, run.ship);
-  boardScores = (await fetchScores()) || [];
-  boardStatus = saved ? 'saved' : 'failed';
+  boardMode = run.mode;
+  const stored = await submitScore(name, run.score, run.level, run.kills, run.ship, run.mode);
+  boardStatus = stored ? 'saved' : 'failed';
+  await showBoard(boardMode);
+}
+async function showBoard(mode) {
+  boardMode = mode;
+  const scores = await fetchScores(mode);
+  if (mode === boardMode) boardScores = scores;
 }
 
 function openNameEntry() {
@@ -165,36 +380,86 @@ function handleInput() {
 
   switch (state) {
     case 'menu': {
+      if (pressed('KeyT') || ui.hit(taps, ui.menuRects.tree)) { openTree(); break; }
+      if (pressed('KeyP') || ui.hit(taps, ui.menuRects.mode)) { pure = !pure; savePure(pure); menuScores = []; refreshMenuScores(); sfxMenuSelect(); break; }
+      if (pressed('KeyH') || ui.hit(taps, ui.menuRects.help)) { openHelp(); break; }
+      if (saved) {
+        if (pressed('Enter') || ui.hit(taps, ui.menuRects.start)) { sfxMenuSelect(); continueRun(); }
+        else if (pressed('KeyN') || ui.hit(taps, ui.scrapRunRect)) scrapSaved();
+        break;
+      }
+      const harder = pressed('KeyW', 'ArrowUp'), easier = pressed('KeyS', 'ArrowDown'), top = maxThreat(progress);
+      if (top && !pure && (harder || easier || ui.hit(taps, ui.menuRects.threat))) {
+        threat = easier ? Math.max(0, threat - 1) : harder ? Math.min(top, threat + 1) : (threat + 1) % (top + 1);
+        saveThreat(threat); sfxMenuSelect();
+      }
       const step = (right || ui.hit(taps, ui.menuRects.next) ? 1 : 0) - (left || ui.hit(taps, ui.menuRects.prev) ? 1 : 0);
       if (step) { selectedShip = (selectedShip + step + SHIPS.length) % SHIPS.length; shipSwap = 0; sfxMenuSelect(); }
       const coop = pressed('Digit2', 'Numpad2');
       if (coop || pressed('Enter') || ui.hit(taps, ui.menuRects.start)) {
         if (unlocked()) { sfxMenuSelect(); startGame(coop); } else sfxDenied();
-      } else if (pressed('KeyH') || ui.hit(taps, ui.menuRects.help)) openHelp();
+      }
+      break;
+    }
+    case 'hangar': {
+      const n = stay.routes.length, before = routeIndex;
+      if (left) routeIndex = (routeIndex + n - 1) % n;
+      if (right) routeIndex = (routeIndex + 1) % n;
+      for (let i = 0; i < n; i++) if (pressed(`Digit${i + 1}`, `Numpad${i + 1}`) || ui.hit(taps, bay.routeRect(i, n))) routeIndex = i;
+      if (routeIndex !== before) sfxRoute();
+      if (stateAge < (coopMode ? 1 : 0.35)) break; // player two fires with Enter
+      if (pressed('Enter') || ui.hit(taps, bay.hangarRects.launch)) launch();
+      else if (pressed('KeyT') || ui.hit(taps, bay.hangarRects.tree)) openTree();
+      else if (pressed('KeyF') || ui.hit(taps, bay.hangarRects.repair)) repair();
+      else if (world.skills.dealer && (pressed('KeyC') || ui.hit(taps, bay.hangarRects.dealer))) buyCard();
+      else if (pressed('Escape') || ui.hit(taps, bay.hangarRects.menu)) goToMenu();
+      else if (pressed('KeyX') || ui.hit(taps, bay.hangarRects.end)) { if (stillOurs()) finishRun(true); }
+      break;
+    }
+    case 'launch':
+      if (stateAge >= LAUNCH_TIME) leaveHangar();
+      break;
+    case 'victory':
+      if (stateAge < 0.8) break; // let it land
+      if (pressed('Enter') || ui.hit(taps, bay.victoryRects.go)) { routeIndex = 0; sfxMenuSelect(); setState('hangar'); }
+      else if (pressed('KeyX') || ui.hit(taps, bay.victoryRects.end)) { if (stillOurs()) finishRun(true); }
+      break;
+    case 'tree': {
+      const up = pressed('KeyW', 'ArrowUp'), down = pressed('KeyS', 'ArrowDown'), last = treeSkill;
+      if (left || right || up || down) treeSkill = bay.moveInTree(treeSkill, (right ? 1 : 0) - (left ? 1 : 0), left || right ? 0 : (down ? 1 : 0) - (up ? 1 : 0));
+      for (const id in SKILL_BY_ID) if (ui.hit(taps, bay.nodeRect(SKILL_BY_ID[id]))) treeSkill = id;
+      if (treeSkill !== last) sfxMenuSelect();
+      if (pressed('Enter') || ui.hit(taps, bay.treeRects.buy)) buySelected();
+      else if (pressed('Escape', 'KeyT') || ui.hit(taps, bay.treeRects.back)) setState(treeFrom);
       break;
     }
     case 'playing':
       if (deathTimer >= 0) { if (pressed('KeyR')) { finishRun(); startGame(coopMode); } }
-      else if (pressed('Escape')) setState('paused');
+      else if (pressed('Escape') || (touch.used && ui.hit(taps, ui.pauseRect()))) setState('paused');
       break;
     case 'upgrade': {
-      if (left) { offerIndex = (offerIndex + 2) % 3; sfxMenuSelect(); }
-      if (right) { offerIndex = (offerIndex + 1) % 3; sfxMenuSelect(); }
-      const over = [0, 1, 2].find(i => ui.hit([pointer], ui.cardRect(i)));
-      if (over !== undefined && pointer.moved) { if (over !== offerIndex) sfxMenuSelect(); offerIndex = over; }
+      const n = offers.length;
+      if (left) { offerIndex = (offerIndex + n - 1) % n; sfxMenuSelect(); }
+      if (right) { offerIndex = (offerIndex + 1) % n; sfxMenuSelect(); }
+      const over = offers.findIndex((_, i) => ui.hit([pointer], ui.cardRect(i, n)));
+      if (over >= 0 && pointer.moved) { if (over !== offerIndex) sfxMenuSelect(); offerIndex = over; }
       pointer.moved = false;
       if (stateAge < 0.35) break; // don't let a panic press choose for you
       let pick = pressed('Enter') ? offerIndex : -1;
-      for (let i = 0; i < 3; i++) {
-        if (pressed(`Digit${i + 1}`, `Numpad${i + 1}`) || ui.hit(taps, ui.cardRect(i))) pick = i;
+      for (let i = 0; i < n; i++) {
+        if (pressed(`Digit${i + 1}`, `Numpad${i + 1}`) || ui.hit(taps, ui.cardRect(i, n))) pick = i;
       }
       if (pick >= 0) takeOffer(pick);
+      else if (world.rerolls > 0 && (pressed('KeyR') || ui.hit(taps, ui.rerollRect))) swapOffer();
       break;
     }
     case 'paused':
-      if (pressed('Escape')) setState('playing');
-      else if (pressed('KeyR')) startGame(coopMode);
-      else if (pressed('KeyH')) openHelp();
+      if (pressed('Escape') || ui.hit(taps, ui.pausedRects.resume)) setState('playing');
+      else if (pressed('KeyR') || ui.hit(taps, ui.pausedRects.restart)) startGame(coopMode);
+      else if (pressed('KeyH') || ui.hit(taps, ui.pausedRects.help)) openHelp();
+      else if (pressed('KeyX') || ui.hit(taps, ui.pausedRects.end)) finishRun(true);
+      else if (ui.hit(taps, ui.pausedRects.view)) scene.chase = !scene.chase;
+      else if (ui.hit(taps, ui.pausedRects.sound)) toggleMute();
       break;
     case 'help':
       if ((right || ui.hit(taps, ui.helpRects.next)) && helpPage < ui.HELP_PAGES - 1) { helpPage++; sfxMenuSelect(); }
@@ -203,6 +468,7 @@ function handleInput() {
       break;
     case 'gameover':
       if (pressed('KeyR') || (stateAge > 0.4 && ui.hit(taps, ui.overRects.retry))) startGame(coopMode);
+      else if (pressed('KeyT') || (stateAge > 0.4 && ui.hit(taps, ui.overRects.tree))) openTree();
       else if (pressed('Enter') || (stateAge > 0.4 && ui.hit(taps, ui.overRects.save))) openNameEntry();
       else if (pressed('Escape') || (stateAge > 0.4 && ui.hit(taps, ui.overRects.menu))) goToMenu();
       break;
@@ -211,6 +477,7 @@ function handleInput() {
       else if (pressed('Escape')) setState('gameover');
       break;
     case 'scores':
+      if (left || right || ui.hit(taps, ui.boardRects.other)) { sfxMenuSelect(); showBoard(boardMode === 'pure' ? 'skills' : 'pure'); }
       if (pressed('KeyR') || ui.hit(taps, ui.overRects.retry)) startGame(coopMode);
       else if (pressed('Escape', 'Enter') || ui.hit(taps, ui.overRects.menu)) goToMenu();
       break;
@@ -222,7 +489,7 @@ canvas.addEventListener('click', () => {
   if (state === 'help' && ui.hit(taps, ui.helpRects.link)) window.open('https://github.com/HibiZA/rescramble', '_blank', 'noopener');
 });
 
-const DIM = { menu: 0.12, upgrade: 0.55, paused: 0.55, gameover: 0.6, name: 0.72, scores: 0.72, help: 0.4 };
+const DIM = { menu: 0.12, tree: 0.6, upgrade: 0.55, paused: 0.55, gameover: 0.6, name: 0.72, scores: 0.72, help: 0.4 };
 
 function frame() {
   const now = performance.now();
@@ -246,13 +513,15 @@ function frame() {
     else if (state === 'gameover') updateEffects();
   }
 
-  const showMenu = !world || state === 'menu' || (state === 'help' && helpFrom === 'menu');
-  const moving = state === 'playing' || state === 'menu' || state === 'gameover' || showMenu;
+  const inHangar = state === 'hangar' || state === 'launch' || state === 'victory' || (state === 'tree' && treeFrom === 'hangar') || (state === 'upgrade' && offerFrom === 'hangar');
+  const showMenu = !world || state === 'menu' || ((state === 'help' && helpFrom === 'menu') || (state === 'tree' && treeFrom === 'menu'));
+  const moving = inHangar || state === 'playing' || state === 'menu' || state === 'gameover' || showMenu;
   scene.render({
-    mode: showMenu ? 'menu' : 'game', world, players, coop: coopMode, dt,
+    mode: showMenu ? 'menu' : inHangar ? 'hangar' : 'game', world, players, coop: coopMode, dt,
     alpha: state === 'playing' ? accumulator / TICK : 1,
     timeScale: moving ? (state === 'playing' ? slowMo : 0.6) : 0.12,
-    ship: selectedShip, unlocked: unlocked(), shipSwap, dim: DIM[state] || 0,
+    ship: inHangar ? players[0].shipType || 0 : selectedShip, unlocked: inHangar || unlocked(), shipSwap, dim: DIM[state] || 0,
+    logo: state === 'menu', landscape: world ? world.route.landscape : 0, launch: state === 'launch' ? Math.min(1, stateAge / LAUNCH_TIME) : 0,
   });
 
   // Cockpit sound bed follows the flying
@@ -260,21 +529,24 @@ function frame() {
   if (pilot) {
     const move = Math.min(1, Math.hypot(pilot.vx, pilot.valt) / 8);
     setEngine({ on: true, speed: Math.min(1, 0.45 + world.difficulty * 0.008 + (pilot.speedBoost > 0 ? 0.2 : 0)), strain: move, overdrive: pilot.overdrive > 0 });
-    setBiome(Math.floor((world.difficulty - 1) / 10) % 4);
+    setBiome(world.route.landscape);
   } else setEngine({ on: false });
   canvas.style.cursor = state === 'playing' ? 'none' : 'default';
 
   const b = viewBounds();
   ctx.clearRect(b.left, b.top, b.right - b.left, b.bottom - b.top);
   switch (state) {
-    case 'menu': ui.renderMenu(time, selectedShip, progress, menuScores); break;
+    case 'menu': ui.renderMenu(time, selectedShip, progress, menuScores, saved, pure, maxThreat(progress) ? threat : null, time - scrapArmed < 4); break;
+    case 'hangar': bay.renderHangar(world, players, stay, routeIndex, progress, prices(world), time); break;
+    case 'tree': bay.renderTree(progress, treeSkill, bought && { id: bought.id, age: time - bought.at }, treeFrom === 'hangar' ? world.pure : pure, time); break;
+    case 'victory': bay.renderVictory(run, time, stateAge); break;
     case 'playing': ui.renderHud(world, players, coopMode, time, startTimer, { project: (x, y, alt) => scene.project(x, y, alt) }); break;
     case 'upgrade': ui.renderUpgradePick(offers, offerIndex, world, time, stateAge); break;
-    case 'paused': ui.renderPaused(); break;
+    case 'paused': ui.renderPaused(time, isMuted(), scene.chase); break;
     case 'help': ui.renderHelp(helpPage, isMuted()); break;
-    case 'gameover': ui.renderGameOver(run, time, stateAge); break;
+    case 'gameover': ui.renderGameOver(run, progress, time, stateAge); break;
     case 'name': ui.renderNameEntry(run, nameInput, time); break;
-    case 'scores': ui.renderLeaderboard(run, boardScores, boardStatus, nameInput.trim(), time); break;
+    case 'scores': ui.renderLeaderboard(run, boardMode, boardScores, boardStatus, nameInput.trim(), time); break;
   }
   if (showFps) ui.renderFps(fps);
   requestAnimationFrame(frame);
@@ -282,8 +554,8 @@ function frame() {
 
 // Live state for automated tests and the browser console (import('/src/main.js'))
 export const inspect = {
-  get state() { return state; }, get world() { return world; }, get players() { return players; },
-  get scene() { return scene; }, get run() { return run; }, get offers() { return offers; }, get fps() { return fps; },
+  get state() { return state; }, get stateAge() { return stateAge; }, get world() { return world; }, get players() { return players; },
+  get scene() { return scene; }, get run() { return run; }, get offers() { return offers; }, get stay() { return stay; }, get progress() { return progress; }, get saved() { return saved; }, get fps() { return fps; },
 };
 
 async function boot() {
@@ -301,6 +573,7 @@ async function boot() {
     document.getElementById('nogl').hidden = false;
     return;
   }
+  saved = loadRun();
   refreshMenuScores();
   lastFrame = performance.now();
   frame();

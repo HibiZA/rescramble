@@ -39,7 +39,12 @@ const disc = (r, h, seg = 36) => cyl(r, r, h, seg).rotateX(Math.PI / 2); // face
 const ball = (r, detail = 6) => new THREE.IcosahedronGeometry(r, cut(detail, 1));
 const ring = (r, tube, seg = 56, arc = Math.PI * 2) => new THREE.TorusGeometry(r, tube, cut(14), cut(seg, 12), arc);
 const cone = (r, h, seg = 20) => new THREE.ConeGeometry(r, h, seg);
-const turned = (profile, seg = 32) => new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), cut(seg, 6)); // around y
+// Spun around y. A profile may be listed in either direction: its area tells which side is out.
+const turned = (profile, seg = 32) => {
+  const outline = [...profile, [0, profile.at(-1)[1]], [0, profile[0][1]]];
+  const area = outline.reduce((sum, [r, y], i) => { const [r2, y2] = outline[(i + 1) % outline.length]; return sum + r * y2 - r2 * y; }, 0);
+  return new THREE.LatheGeometry((area < 0 ? [...profile].reverse() : profile).map(([r, y]) => new THREE.Vector2(r, y)), cut(seg, 6));
+};
 
 // Beveled plate from an outline
 function plate(points, depth, bevel = 0.9) {
@@ -507,6 +512,31 @@ function boss(tier) {
 function bossCore() { return new Model().add(ball(7.6, 9), { ...NEON, glow: 1 }).add(ring(7.7, 0.35, 64), { ...STEEL }).add(ring(7.7, 0.35, 64), { ...STEEL, rot: [0, Math.PI / 2, 0] }).build(); }
 function bossShutter() { return new Model().add(plate([[0, 0], [5.6, 9.6], [-5.6, 9.6]], 2.4, 0.7), EPANEL).add(plate([[0, 3], [3.2, 8.4], [-3.2, 8.4]], 3, 0.6), EHULL).build(); } // one of six petals
 
+// Machine scrap: a big gear, its bent cover plate and a few loose bolts
+function salvage() {
+  const m = new Model(), COPPER = { color: '#d95a22', metal: 0.7, rough: 0.3, kind: 3, glow: 0.35 }, BOLT = { color: '#e4dcd2', metal: 0.6, rough: 0.35, kind: 3, glow: 0.25 };
+  const teeth = [], n = 10; // one tooth is broken off
+  for (let i = 0; i < n; i++) {
+    const a = i / n * Math.PI * 2, w = Math.PI / n, R = i === 3 ? 6.8 : 9.4;
+    for (const [d, r] of [[-0.95, 6.6], [-0.55, R], [0.35, R], [0.75, 6.6]]) teeth.push([Math.cos(a + d * w) * r, Math.sin(a + d * w) * r]);
+  }
+  const shape = new THREE.Shape(teeth.map(([x, y]) => new THREE.Vector2(x, y)));
+  shape.holes.push(new THREE.Path().absarc(0, 0, 3.4, 0, Math.PI * 2, true));
+  m.add(new THREE.ExtrudeGeometry(shape, { depth: 2.2, bevelSize: 0.4, bevelThickness: 0.4, bevelSegments: 1, curveSegments: 7 }), { color: '#ff8c34', metal: 0.7, rough: 0.28, kind: 3, glow: 0.5, at: [-1.6, 1, -1.1] });
+  const sheet = new THREE.BoxGeometry(17, 8, 1.2, 8, 3, 1), p = sheet.attributes.position; // torn edges, curled at one end
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), torn = Math.abs(x) > 8 || Math.abs(y) > 3.5 ? (hash3(Math.round(x * 2), Math.round(y * 2), 3) - 0.35) * 2.6 : 0;
+    p.setXYZ(i, x - Math.sign(x) * torn, y - Math.sign(y) * torn * 0.7, p.getZ(i) + Math.pow(Math.max(0, x + 2), 1.5) * 0.3);
+  }
+  m.add(sheet, { ...COPPER, at: [2.4, -3.6, -2.6], rot: [0.25, -0.15, -0.5], crease: 0.5 });
+  m.add(box(3, 12, 1.4), { color: '#4a3a34', metal: 0.8, rough: 0.4, kind: 3, at: [-5.4, -4.4, 2.2], rot: [0.1, 0.2, 0.7] });
+  for (const [x, y, z, rx, ry] of [[7.2, 4.6, 1.6, 1.2, 0.4], [6, -5.4, 2.4, 1.5, 0.7], [-7.6, 6.2, -1, 0.7, 1.1]]) {
+    m.add(cyl(1.9, 1.9, 1.3, 6), { ...BOLT, at: [x, y, z], rot: [rx, 0, ry] });
+    m.add(cyl(0.8, 0.8, 5, 7), { ...BOLT, at: [x, y, z], rot: [rx, 0, ry] });
+  }
+  return m.build();
+}
+
 // ── Projectiles, debris ──
 function bolt() {
   return new Model()
@@ -706,6 +736,9 @@ function tower() {
   return m.build();
 }
 
+// The hangar is sculpted with the same tools (see hangar.js)
+export { Model, plate, loft, turned, box, cyl, ball, ring, disc, hash3, HULL, PANEL, DARK, STEEL, NEON, PAINT };
+
 // ── Title letters ── strokes on a 4x6 grid, each one a chamfered bar
 const STROKES = {
   R: [[0, 0, 0, 6], [0, 6, 3, 6], [3, 6, 4, 5], [4, 5, 4, 4], [4, 4, 3, 3], [3, 3, 0, 3], [2, 3, 4, 0]],
@@ -776,7 +809,7 @@ export const MODELS = {
   ship0: [flat(scout), 3], ship1: [flat(falcon), 3], ship2: [flat(fortress), 3], ship3: [flat(striker), 3], ship4: [flat(phantom), 3],
   small: [flat(small, 1.5), 1200], medium: [flat(medium, 1.5), 120], big: [flat(big, 1.55), 80], shielded: [flat(shielded, 1.7), 80],
   kamikaze: [flat(kamikaze, 1.6), 200], spawner: [flat(spawner, 1.7), 60], mine: [sized(mine, 1.6), 240], fuelRock: [flat(fuelRock, 1.6), 40], sawblade: [sized(sawblade, 3.1), 40],
-  capsule: [sized(capsule, 1.5), 120], canister: [sized(canister, 1.7), 80], star: [sized(star, 1.7), 32],
+  capsule: [sized(capsule, 1.5), 120], canister: [sized(canister, 1.7), 80], star: [sized(star, 1.7), 32], salvage: [sized(salvage, 1.25), 96],
   boss1: [flat(() => boss(1), 2.05), 1], boss2: [flat(() => boss(2), 2), 1], boss3: [flat(() => boss(3), 1.95), 1],
   smallFar: [flat(simpler(small, 0.24), 1.5), 1200], mediumFar: [flat(simpler(medium, 0.3), 1.5), 120], bigFar: [flat(simpler(big, 0.35), 1.55), 80],
   kamikazeFar: [flat(simpler(kamikaze, 0.35), 1.6), 200], mineFar: [sized(simpler(mine, 0.25), 1.6), 240], orbFar: [flat(simpler(orb, 0.35)), 700],

@@ -272,8 +272,10 @@ export const POWERUPS = {
 // ── Enemy Bullet ──
 export const ENEMY_BULLET = {
   speed: 3.6,
-  speedPerLevel: 0.04,       // faster shots later on, up to maxSpeed
-  maxSpeed: 5.4,
+  speedPerLevel: 0.05,       // faster shots later on, up to maxSpeed
+  maxSpeed: 6,
+  ratePerLevel: 0.016,       // and more of them: each level shortens the pause between shots
+  minPause: 0.4,             // down to this share of it
   leadFrom: 8,               // from this level on, enemies aim ahead of your movement
   aimError: 26,              // how far off target a normal shot may be
   minRange: 190,             // enemies hold fire when closer than this
@@ -285,7 +287,7 @@ export const FUEL = {
   startFuel: 1000,
   burnRate: 0.5,              // base fuel consumed per tick (~33 seconds to empty)
   burnRateScaleStart: 8,      // difficulty level where burn rate starts increasing
-  burnRateScale: 0.03,        // extra burn per tick per difficulty level above scaleStart
+  burnRateScale: 0.026,        // extra burn per tick per difficulty level above scaleStart
   fuelPerKill: 5,             // fuel restored per enemy kill
   fuelPickupAmount: 80,       // fuel from pickup item
   // Reserved: adaptive algorithm in physics.js controls fuel pickup chance
@@ -388,4 +390,41 @@ export const PACING = {
   restMax: 420,                   // opens by now even if stragglers remain
   restAfter: 130,                 // quiet frames after picking
   restFuelMult: 0.25,             // fuel burn while resting
+};
+
+// ── The run ── four landscapes, each ends with a boss and a stop in the hangar
+export const RUN = {
+  landscapes: 4,                  // clear this many to win; after that it goes on for as long as you do
+  winScore: 10000,
+  winSalvage: 150,
+  // Salvage is paced by time, not kills, so a build that clears the screen does not also break the economy
+  salvageEvery: 190,              // frames of fighting for each chunk
+  salvageStock: 4,                // chunks waiting for a kill to drop them, at most
+  salvageValue: 1,                // worth of a chunk in the first landscape
+  salvageGrowth: 0.7,             // and this much more in each one after it
+  bossChunks: 8,
+  bossChunkMult: 2,
+  tunnelChunkMult: 2,
+  repairCost: 30,                 // one life, times the number of the landscape ahead, and again for every repair this run
+  dealerCost: 50,                 // one card, times the number of the landscape ahead
+};
+
+// ── Endless ── added once per landscape past the last, on top of the rising level
+export const ENDLESS = { enemyHp: 0.6, bossHp: 0.8, spawns: 0.1, fireRate: 0.1, shotSpeed: 0.06, burn: 0.14 };
+
+// ── Threat ── opens one step per win, chosen on the menu. Added once per step.
+export const THREAT = { max: 5, enemyHp: 0.4, bossHp: 0.4, fireRate: 0.15, shotSpeed: 0.07, burn: 0.12, hazards: 0.2, pay: 0.25, score: 0.2 };
+
+// ── What the skills are worth ── (see skills.js)
+export const SKILL = {
+  tightRollCooldown: 12,          // instead of ROLL.cooldown
+  steadyFrames: 9,                // instead of ROLL.perfectFrames
+  magnetReach: 330, magnetFrom: 470, magnetPull: 0.075,
+  scavenger: 1.25,
+  quartermaster: 1.7,
+  pathfinderReach: 1.5,
+  overclockFrames: 300,
+  overclockPity: 9,
+  secondWindFuel: 0.4,
+  secondWindInvinc: 180,
 };

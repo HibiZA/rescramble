@@ -1,6 +1,6 @@
 # RESCRAMBLE
 
-A third-person 3D space shooter in the browser, inspired by *Scramble* (1981), the Konami arcade classic that had you weaving through caves, dodging missiles and managing fuel. You fly a canyon at speed with the camera right behind your ship. Survive, shoot, don't run out of fuel, and build a ship that breaks the game.
+A third-person 3D space shooter in the browser, inspired by *Scramble* (1981), the Konami arcade classic that had you weaving through caves, dodging missiles and managing fuel. You fly a canyon at speed with the camera right behind your ship. It is a roguelite: fly four landscapes, beat four bosses, and spend the salvage you bring home on a permanent skill tree.
 
 Rendered with [three.js](https://threejs.org). Every ship, boss, tree and canyon wall is built in code, and every sound is synthesised: there are no model, texture or audio files.
 
@@ -14,6 +14,7 @@ Rendered with [three.js](https://threejs.org). Every ship, boss, tree and canyon
 | **Barrel roll** | `Shift`, `Q` / `E` or middle click | `ROLL` button |
 | **Cockpit view** | `V` | |
 | **Pause / Help / Mute** | `Esc` / `H` / `M` | |
+| **Hangar** | Arrows or click a route, `Enter` launch, `T` skills, `F` repair, `X` end the run | Tap |
 | **Retry** | `R` after you die, or while paused | Retry button |
 | **Co-op** | `2` from the menu (`WASD`+`Space`, arrows+`Enter`, right `Shift` to roll) | |
 
@@ -27,17 +28,32 @@ Shots bend slightly toward whatever is under the crosshair. A pale ring around a
 - Powerups drop from kills: spread, rapid, rockets, shields, speed, ability charges
 - Spread and rapid fire level up with each pickup (up to LV3 and LV2)
 - A swarm hits at levels 5, 15, 25... and a boss at 10, 20, 30...
-- After each one you get a breather and pick one of three upgrades
+- After each one you get a breather and pick a card. Cards last until the run ends
 - Hazards strip all your upgrades on contact
-- Your high score, max difficulty, and total kills persist between sessions
-- Online leaderboard tracks the top scores
+- After every boss you return to the hangar
+- Your progress is saved in the browser, and so is a run that is waiting in the hangar
+- Two online leaderboards: with and without skills
+
+### The Run
+
+| | |
+|---|---|
+| **Landscapes** | Dust Canyon first, then the other three in the order you choose. Clear all four to win, then carry on into endless mode |
+| **Hangar** | Refuels you for free. Repair lives, open the skill tree, and pick the next route |
+| **Routes** | Each has a condition such as thin air, more saws or a tougher boss. Harder ones pay more salvage |
+| **Salvage** | Dropped by enemies, bosses and shortcuts. You keep it when you die |
+| **Skill tree** | 27 permanent skills in three branches: weapons, ship and salvage. Mostly new options: new cards, a fourth card, rerolls, a second wind |
+| **Threat** | Every win opens a harder level, up to 5, with more salvage and score |
+| **Without skills** | `P` on the menu. Every card is open, no skill counts, separate leaderboard |
+
+Run tuning is in `RUN`, `ENDLESS`, `THREAT` and `SKILL` in `src/gameconfig.js`, skills in `src/skills.js`, routes in `src/routes.js`.
 
 ### Mechanics
 
 | Mechanic | How it works here |
 |----------|-------------------|
 | **Combo meter** | Kills raise a multiplier up to x5. Hits hold the 2s timer, losing a life ends it |
-| **Pick one of three** | 16 upgrades, offered after every swarm and boss |
+| **Pick one of three** | 19 cards, offered after every swarm and boss. 8 of them have to be unlocked in the skill tree |
 | **Synergy** | Upgrades have tags and react to each other: oil makes fire do triple damage, lightning ignites oil, burning kills explode bigger |
 | **One resource, two uses** | Abilities use a stored charge first, then burn 25% of the fuel that keeps you alive |
 | **Risk and reward** | Let a shot graze past you to gain fuel and keep your combo |

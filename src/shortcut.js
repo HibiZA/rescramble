@@ -6,10 +6,11 @@
 // ═══════════════════════════════════════════════════════
 
 import { WORLD_W, WORLD_ALT, PLAYER_Y, BACK_Y } from './constants.js';
-import { SHORTCUT, SPAWNING, PACING } from './gameconfig.js';
+import { SHORTCUT, SPAWNING, PACING, RUN, SKILL } from './gameconfig.js';
 import { createPowerUp } from './entities.js';
+import { offerBonus } from './level.js';
 import { centerX, addScore, hurtPlayer } from './combat.js';
-import { pickWeaponKind } from './drops.js';
+import { pickWeaponKind, dropSalvage } from './drops.js';
 import { spawnParticles, spawnPopup } from './effects.js';
 import { sfxSecret, sfxShortcut, sfxUpgrade, sfxExplosion, setMusicIntensity } from './audio.js';
 
@@ -42,8 +43,9 @@ function updateGap(world, players) {
   if (g.y < PLAYER_Y) return;
   if (g.passed) { if (g.y > BACK_Y + 60) world.gap = null; return; }
   g.passed = true;
+  const wide = world.skills.pathfinder ? SKILL.pathfinderReach : 1;
   const found = world.phase === 'build' && players.some(p => p.alive
-    && Math.abs(centerX(p) - g.x) < SHORTCUT.reachX && Math.abs(p.alt - g.alt) < SHORTCUT.reachAlt);
+    && Math.abs(centerX(p) - g.x) < SHORTCUT.reachX * wide && Math.abs(p.alt - g.alt) < SHORTCUT.reachAlt * wide);
   if (found) enterTunnel(world, players);
   else if (world.stats.missedGaps++ < 2) world.notice = { text: 'YOU PASSED A HIDDEN GAP', color: '#ffe9a8', timer: 80 };
 }
@@ -77,6 +79,7 @@ function updateTunnel(world, players) {
     T.angle += (Math.random() < 0.5 ? -1 : 1) * (Math.PI / 2 + Math.random() * Math.PI * 0.5);
     T.slabs.push({ y: SHORTCUT.slabStart, angle: T.angle, passed: false });
     world.powerups.push(createPowerUp(TUNNEL_X - Math.cos(T.angle) * 80, SHORTCUT.slabStart - 30, TUNNEL_ALT - Math.sin(T.angle) * 80, 'fuel'));
+    dropSalvage(world, TUNNEL_X - Math.cos(T.angle) * 80, SHORTCUT.slabStart - 110, TUNNEL_ALT - Math.sin(T.angle) * 80, RUN.tunnelChunkMult);
   }
   if (left === SHORTCUT.clearFrames - 10) {
     const scorer = players.find(p => p.alive) || players[0];
@@ -123,5 +126,6 @@ function leaveTunnel(world, players, made) {
     p.invincibleTimer = Math.max(p.invincibleTimer, 60);
   }
   world.banner = { text: 'SHORTCUT', sub: 'ONE LEVEL AHEAD', color: '#ffe14d', timer: 90 };
+  if (world.skills.lootRun) offerBonus(world);
   sfxUpgrade();
 }

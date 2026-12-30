@@ -65,8 +65,8 @@ export function createMixer(ctx) {
   const stats = { voices: 0, peakVoices: 0 };
 
   // Plays a cached buffer. at: {pan, near}. Returns a handle, or null when the group is full.
-  // floor: loudness that is left at the far end of the canyon
-  function play(buffer, { bus = 'world', gain = 1, rate = 1, at, echo: wet = 0.12, delay = 0, floor = 0.1, panTo, group, max = 8, cutoff } = {}) {
+  // floor: loudness that is left at the far end of the canyon. length: let go of the note after this long
+  function play(buffer, { bus = 'world', gain = 1, rate = 1, at, echo: wet = 0.12, delay = 0, floor = 0.1, panTo, group, max = 8, cutoff, length } = {}) {
     const t = ctx.currentTime + delay;
     const near = at?.near == null ? 1 : clamp(at.near, 0, 1), pan = clamp(at?.pan || 0, -1, 1);
     const panned = pan !== 0 || panTo != null;
@@ -126,6 +126,10 @@ export function createMixer(ctx) {
     if (group) groups.get(group).push(voice);
     track(source, nodes, () => { if (group) { const list = groups.get(group); list.splice(list.indexOf(voice), 1); } });
     source.start(t);
+    if (length) {
+      amp.gain.setTargetAtTime(0, t + length, 0.035);
+      source.stop(t + length + 0.3);
+    }
     return voice;
   }
 

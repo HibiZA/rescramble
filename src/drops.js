@@ -2,13 +2,28 @@
 // DROPS - adaptive weapon, fuel and overdrive drops
 // ═══════════════════════════════════════════════════════
 
-import { PLAYER, POWERUPS, FUEL, OVERDRIVE } from './gameconfig.js';
+import { PLAYER, POWERUPS, FUEL, OVERDRIVE, RUN, SKILL } from './gameconfig.js';
+import { routeValue } from './routes.js';
 import { createPowerUp } from './entities.js';
 
 export function rollDrops(world, enemy, players, scorer) {
   const player = scorer || players.find(p => p.alive) || players[0];
   checkPowerupDrop(world, enemy, player);
   applyFuelOnKill(player, world, enemy);
+  if (world.salvageStock >= 1 && !enemy.isFuelRock && !enemy.isStationary && enemy.y < 430) { // never behind you
+    world.salvageStock--;
+    dropSalvage(world, enemy.x + enemy.w / 2, enemy.y + enemy.h / 2, enemy.alt);
+  }
+}
+
+// ── Salvage ── pays for the skill tree and hangar repairs
+export function dropSalvage(world, x, y, alt, mult = 1, big = false) {
+  const chunk = createPowerUp(x, y, alt, 'salvage');
+  const worth = RUN.salvageValue * (1 + world.sector * RUN.salvageGrowth) * mult * routeValue(world, 'pay') * (world.skills.scavenger ? SKILL.scavenger : 1);
+  // Fractions become a chance, so small bonuses count from the first landscape on
+  chunk.value = Math.floor(worth) + (Math.random() < worth % 1 ? 1 : 0) || 1;
+  chunk.big = big;
+  world.powerups.push(chunk);
 }
 
 // ── Adaptive weapon drop algorithm ──
@@ -59,7 +74,7 @@ function checkPowerupDrop(world, enemy, scorer) {
   // Factor 5: Jitter
   const jitter = 1 + (Math.random() - 0.5) * 0.5;
 
-  let chance = (poverty + diffBonus + droughtBoost) * valueMult * jitter;
+  let chance = (poverty + diffBonus + droughtBoost) * valueMult * jitter * routeValue(world, 'drops') * (world.skills.quartermaster ? SKILL.quartermaster : 1);
 
   // Clamp
   chance = Math.max(0.005, Math.min(0.25, chance));
@@ -80,7 +95,7 @@ let _dropsSinceOverdrive = 0;
 function rollOverdrive(world, player) {
   if (world.difficulty < OVERDRIVE.minDifficulty || (player && player.overdrive > 0)) return false;
   _dropsSinceOverdrive++;
-  if (_dropsSinceOverdrive < OVERDRIVE.pityDrops && Math.random() >= OVERDRIVE.dropChance) return false;
+  if (_dropsSinceOverdrive < (world.skills.overclock ? SKILL.overclockPity : OVERDRIVE.pityDrops) && Math.random() >= OVERDRIVE.dropChance) return false;
   _dropsSinceOverdrive = 0;
   return true;
 }
@@ -137,7 +152,7 @@ export function pickWeaponKind(player) {
 // and frequently (but not guaranteed) when critically low.
 
 let _fuelHistory = []; // rolling window of fuel levels
-let _lastFuelDrop = 0; // game timer of last fuel drop
+let _lastFuelDrop = 0; // world.ticks of the last fuel drop
 let _killStreak = 0;   // kills within a short window
 let _killStreakTimer = 0;
 
@@ -158,7 +173,7 @@ function calculateFuelDropChance(scorer, world) {
   const trendBoost = fuelTrend < 0 ? Math.min(Math.abs(fuelTrend) * 30, 0.05) : 0;
 
   // Factor 3: Drought timer (frames since last fuel drop)
-  const drought = world.gameTimer - _lastFuelDrop;
+  const drought = world.ticks - _lastFuelDrop;
   // After 900 frames (~15s) with no drop, start boosting. Caps at +0.08
   const droughtBoost = drought > 900 ? Math.min((drought - 900) / 5000, 0.08) : 0;
 
@@ -200,7 +215,7 @@ function applyFuelOnKill(scorer, world, enemy) {
   // Fuel rocks ALWAYS drop fuel
   if (enemy.isFuelRock) {
     world.powerups.push(createPowerUp(enemy.x + enemy.w / 2, enemy.y + enemy.h / 2, enemy.alt, 'fuel'));
-    _lastFuelDrop = world.gameTimer;
+    _lastFuelDrop = world.ticks;
     return;
   }
 
@@ -208,17 +223,17 @@ function applyFuelOnKill(scorer, world, enemy) {
   const dropChance = calculateFuelDropChance(scorer, world);
   if (Math.random() < dropChance) {
     world.powerups.push(createPowerUp(enemy.x + enemy.w / 2, enemy.y + enemy.h / 2, enemy.alt, 'fuel'));
-    _lastFuelDrop = world.gameTimer;
+    _lastFuelDrop = world.ticks;
     _fuelHistory.length = 0; // reset trend after a drop
   }
 }
 
 // ── Reset module-scoped adaptive state between games ──
-export function resetDrops() {
+export function resetDrops(now = 0) {
   _weaponDroughtKills = 0;
   _dropsSinceOverdrive = 0;
   _fuelHistory = [];
-  _lastFuelDrop = 0;
+  _lastFuelDrop = now;
   _killStreak = 0;
   _killStreakTimer = 0;
 }

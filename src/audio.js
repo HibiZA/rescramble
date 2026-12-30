@@ -6,7 +6,7 @@ import { buildAhead } from './audio/bank.js';
 import { LANDSCAPE_COUNT } from './audio/music.js';
 
 let ctx = null, engine = null;
-let muted = false, musicWanted = false, intensity = 0, biome = 0, resumedAt = -1e9;
+let muted = false, musicWanted = false, hangarOpen = false, intensity = 0, biome = 0, resumedAt = -1e9;
 
 const supported = typeof window !== 'undefined' && !!(window.AudioContext || window.webkitAudioContext);
 
@@ -26,6 +26,7 @@ export function resumeAudio() {
     ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     engine = createEngine(ctx, { biome, intensity });
     if (musicWanted) engine.startMusic();
+    if (hangarOpen) engine.setHangar(true);
     setInterval(() => { if (ctx.state === 'running') engine.tick(); }, 40);
     document.addEventListener('visibilitychange', sync);
   }
@@ -104,8 +105,25 @@ export function sfxSecret(at) { live()?.sounds.secret(at); } // a hidden gap is 
 export function sfxShortcut() { live()?.sounds.shortcut(); }
 export function sfxMenuSelect() { live()?.sounds.menuSelect(); }
 
+// ── Hangar ──
+export function sfxSalvage(step) { live()?.sounds.salvage(step); } // step: 0, 1, 2... for pieces in quick succession
+export function sfxSkill() { live()?.sounds.skill(); }
+export function sfxRepair() { live()?.sounds.repair(); }
+export function sfxReroll() { live()?.sounds.reroll(); }
+export function sfxRoute() { live()?.sounds.route(); }
+export function sfxLaunch() { live()?.sounds.launch(); }
+export function sfxVictory() { live()?.sounds.victory(); }
+export function sfxSecondWind() { live()?.sounds.secondWind(); }
+
 // ── Continuous ── call every frame while flying: {on, speed: 0..1, strain: 0..1, overdrive}
 export function setEngine(state) { live()?.setFlight(state); }
+
+// The hangar ambience keeps going until it is switched off
+export function setHangar(on) {
+  if (!!on === hangarOpen) return;
+  hangarOpen = !!on;
+  engine?.setHangar(hangarOpen, ctx.state !== 'running');
+}
 
 // ── Music ──
 export function startMusic() {

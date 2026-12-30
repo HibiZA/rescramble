@@ -6,7 +6,7 @@ const { tanh, sin, PI, min, max, floor } = Math;
 const seed = (id, v, c) => id * 1000 + v * 10 + c + 1;
 
 // Notes the pitched samples were recorded at
-export const BASE = { chime: 72, stab: 60, bass: 36, arp: [60, 76], lead: 72, pad: 57 };
+export const BASE = { chime: 72, stab: 60, bass: 36, arp: [60, 76], lead: 72, pad: 57, confirm: 48, rise: 60, horn: 60 };
 
 // ── Building blocks ──
 function blast(id, v, c, { sub = 118, floorHz = 37, body = 0.26, air = 0.3, bright = 5200, drive = 1.9 }) {
@@ -30,6 +30,13 @@ function blast(id, v, c, { sub = 118, floorHz = 37, body = 0.26, air = 0.3, brig
 function metal(freqs, taus, gains) {
   const o = freqs.map((_, i) => sine(i * 0.13));
   return t => { let s = 0; for (let i = 0; i < o.length; i++) s += o[i](freqs[i]) * dec(t, taus[i]) * gains[i]; return s; };
+}
+
+// Time since the last of `times` (ascending) that has passed, and which one it was
+function since(times, t) {
+  let i = times.length - 1;
+  while (i > 0 && t < times[i]) i--;
+  return [t - times[i], i];
 }
 
 const SOUNDS = {
@@ -244,6 +251,113 @@ const SOUNDS = {
     return t => {
       const p = glide(t, 392, 55, 0.18);
       return tanh((f.run(a(p) + b(p * 1.01), glide(t, 3200, 160, 0.16), 1.6).lp * 0.8 + sub(p / 2) * 0.6) * 1.2) * swell(t, 0.006, 0.3);
+    };
+  }],
+
+  // ── Hangar and salvage ──
+  // Two bits of scrap knocking together
+  clink: [4, 0.2, 1, v => () => {
+    const n = noise(seed(80, v, 0)), body = sine(), f = new Filter(), k = 1 + (v - 1.5) * 0.045, gap = 0.03 + v * 0.005;
+    const plate = tune => metal([1180, 1870, 2790, 4020].map(x => x * k * tune), [0.045, 0.034, 0.02, 0.01], [0.6, 0.46, 0.26, 0.12]);
+    const first = plate(1), second = plate(1.19);
+    return t => first(t) + (t < gap ? 0 : second(t - gap) * 0.6) + body(590 * k) * dec(t, 0.018) * 0.5 + f.run(n(), 2600, 1).bp * dec(t, 0.003) * 0.4;
+  }],
+  // A servo slides a part home: three teeth, then the bolt falls
+  latch: [2, 0.6, 2, v => c => {
+    const n = noise(seed(81, v, c)), servo = pulse(c * 0.2), bolt = sine(), tooth = sine(), f = new Filter(), g = new Filter();
+    const plate = metal([196, 412, 655, 1040, 1610].map(x => x * (1 + v * 0.05 + c * 0.002)), [0.14, 0.11, 0.08, 0.05, 0.03], [0.5, 0.46, 0.4, 0.28, 0.16]);
+    const teeth = [0, 0.055, 0.105], home = 0.16;
+    return t => {
+      const [u] = since(teeth, t), s = t - home;
+      const slide = f.run(servo(lerp(88, 190, min(1, t / home)), 0.35), 780, 1.6).bp * min(1, t / 0.02) * (s < 0 ? 1 : dec(s, 0.008)) * 0.3;
+      const click = (tooth(1320) * dec(u, 0.006) + g.run(n(), 2300, 1.2).bp * dec(u, 0.005)) * 0.42 * (s < 0 ? 1 : dec(s, 0.004));
+      const thud = s < 0 ? 0 : (bolt(glide(s, 215, 64, 0.028)) * dec(s, 0.085) * 1.1 + plate(s) * 0.55 + n() * dec(s, 0.004) * 0.4) * min(1, s * 2000);
+      return tanh((slide + click + thud) * 1.3);
+    };
+  }],
+  // Warm brass that bends up a fourth into its note
+  rise: [1, 1.2, 2, () => c => {
+    const f = hz(BASE.rise), det = [0.993, 0.998, 1.003, 1.008], o = det.map((_, i) => saw((i * 0.31 + c * 0.23) % 1)), low = sine(), lp = new Filter();
+    return t => {
+      const pitch = f * 2 ** (-5 / 12 * (1 - swell(min(t, 0.3), 0.3, 1)));
+      let s = 0;
+      for (let i = 0; i < 4; i++) s += o[i](pitch * (c ? 2 - det[i] : det[i]));
+      return tanh((lp.run(s * 0.3, 380 + 1900 * swell(t, 0.32, 0.3), 0.8).lp + low(pitch) * 0.35) * 1.3) * swell(t, 0.26, 0.24);
+    };
+  }],
+  // Six clicks of a ratchet, then a short bead of weld
+  repair: [2, 0.8, 2, v => c => {
+    const n = noise(seed(82, v, c)), hum = saw(c * 0.3), knock = sine(), pawl = sine(), pawl2 = sine(), f = new Filter(), g = new Filter();
+    const spit = crackle(seed(83, v, c), 2900, 2.5), clicks = [0, 0.062, 0.12, 0.174, 0.224, 0.27], from = 0.35, to = 0.62;
+    let hold = 0, next = 0;
+    return t => {
+      const [u, i] = since(clicks, t), k = 1 + i * 0.025 + v * 0.04;
+      const ratchet = (pawl(1540 * k) * dec(u, 0.009) * 0.6 + pawl2(2470 * k) * dec(u, 0.006) * 0.35 + knock(330 * k) * dec(u, 0.013) * 0.8 + g.run(n(), 2600, 1).bp * dec(u, 0.004) * 0.7) * (0.75 + i * 0.05);
+      if (t < from) return ratchet;
+      if (t >= next) { hold = 0.5 + 0.5 * n(); next = t + 0.003 + 0.009 * (0.5 + 0.5 * n()); }
+      const gate = min(1, (t - from) / 0.012) * (t < to ? 1 : dec(t - to, 0.03));
+      const arc = f.run((hum(118) * 0.8 + n() * 0.7) * (0.25 + hold * 0.75), 1900 + 900 * hold, 0.9).bp;
+      return ratchet + tanh((arc * 1.1 + spit(0.012) * 0.45) * 1.3) * gate * 0.95;
+    };
+  }],
+  // Cards riffled from hand to hand and tapped square
+  shuffle: [2, 0.42, 2, v => c => {
+    const n = noise(seed(84, v, c)), tap = sine(), f = new Filter(), g = new Filter();
+    const flicks = [0, 0.042, 0.08, 0.114, 0.145, 0.173, 0.199, 0.223, 0.246], end = 0.3;
+    return t => {
+      const [u, i] = since(flicks, t), s = t - end, white = n();
+      const side = (i + c) % 2 ? 0.55 : 1;
+      const flick = f.run(white, (1700 + i * 170 + v * 160) * (1 + u * 9), 1.1).bp * swell(u, 0.005, 0.008) * side * (0.6 + i * 0.045);
+      const pack = s < 0 ? 0 : tap(glide(s, 330, 150, 0.012)) * dec(s, 0.022) * 0.7 + g.run(white, 1300, 0.9).bp * swell(s, 0.001, 0.012) * 0.8;
+      return flick + pack;
+    };
+  }],
+  // Root, then fifth: a low, round yes
+  confirm: [1, 0.55, 2, () => c => {
+    const f = hz(BASE.confirm), a = sine(), b = saw(c * 0.3), d = sine(), knock = sine(), lp = new Filter();
+    return t => {
+      const up = t >= 0.09, u = up ? t - 0.09 : t, freq = up ? f * 1.4983 : f;
+      const gate = up ? max(dec(0.09, 0.09) * dec(u, 0.02), swell(u, 0.006, 0.1)) : swell(t, 0.006, 0.09);
+      return tanh((a(freq) * 0.8 + d(freq * 2) * 0.3 + lp.run(b(freq), 420 + 900 * dec(u, 0.05), 0.8).lp * 0.55) * gate * 1.2) + knock(glide(t, 260, 110, 0.012)) * dec(t, 0.02) * 0.4;
+    };
+  }],
+  // Clamps hiss, the turbine winds up, then the ship tears past and is gone
+  launch: [1, 1.7, 2, () => c => {
+    const n = noise(seed(85, 0, c)), a = saw(c * 0.4), b = saw(0.3), whine = sine(), sub = sine(), f = new Filter(), g = new Filter(), h = new Filter();
+    const pass = 0.76;
+    return t => {
+      const k = min(1, t / pass), white = n(), drop = 0.62 + 0.38 / (1 + Math.exp((t - pass - 0.03) * 30));
+      const amp = t < pass ? 0.16 + 0.84 * k ** 2.2 : dec(t - pass, 0.16);
+      const pitch = 48 * 3.1 ** k * drop;
+      const motor = g.run(a(pitch * (1 + c * 0.006)) + b(pitch * 1.5), 260 + 1500 * k * k * drop, 1.1).lp * 0.55;
+      const wind = f.run(white, t < pass ? 320 + 2300 * k ** 3 : glide(t - pass, 2620, 380, 0.11), 1).bp * 2.1;
+      const steam = h.run(white, 2400, 0.8).bp * swell(t, 0.03, 0.09) * 0.34;
+      return tanh((motor + wind + sub(pitch * 0.75) * 0.5 + whine(pitch * 9) * 0.07) * 1.3) * amp + steam;
+    };
+  }],
+  // Four coughs of a dying engine, nothing, and then it catches
+  secondWind: [1, 1.8, 2, () => c => {
+    const n = noise(seed(86, 0, c)), cough = saw(c * 0.2), a = saw(c * 0.35), b = saw(0.6), f = new Filter(), g = new Filter();
+    const bang = blast(87, 2, c, { sub: 140, floorHz: 40, body: 0.19, air: 0.17, bright: 4600, drive: 1.7 });
+    const coughs = [0, 0.1, 0.17, 0.3], loud = [0.8, 0.6, 0.66, 0.36], back = 0.66;
+    return t => {
+      if (t < back) {
+        const [u, i] = since(coughs, t);
+        return tanh((f.run(cough(glide(u, 86 - i * 8, 44, 0.04)) + n() * 0.7, glide(u, 1700, 260, 0.03), 1).lp * 1.6) * 1.4) * swell(u, 0.007, 0.024) * loud[i];
+      }
+      const s = t - back, pitch = glide(s, 46, 132, 0.16);
+      const surge = tanh(g.run(a(pitch * (1 + c * 0.007)) + b(pitch * 1.5), 300 + 2300 * swell(s, 0.16, 0.24), 1.2).lp * 0.95) * swell(s, 0.1, 0.18);
+      return bang(s) * 0.62 + surge * 0.7;
+    };
+  }],
+  // A held brass section for the fanfare
+  horn: [1, 2.8, 2, () => c => {
+    const f = hz(BASE.horn), det = [0.992, 0.997, 1, 1.0035, 1.008], o = det.map((_, i) => saw((i * 0.33 + c * 0.19) % 1)), body = sine(), lp = new Filter(), vib = sine();
+    return t => {
+      let s = 0;
+      const wob = 1 + 0.003 * vib(5) * min(1, t * 1.5);
+      for (let i = 0; i < 5; i++) s += o[i](f * wob * (c ? 2 - det[i] : det[i]));
+      return tanh((lp.run(s * 0.26, 600 + 2300 * swell(t, 0.045, 0.7), 0.7).lp + body(f * wob) * 0.25) * 1.2) * min(1, t / 0.014) * dec(t, 1.05);
     };
   }],
 

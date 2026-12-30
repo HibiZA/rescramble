@@ -1,6 +1,8 @@
 import { createEnemy, createPowerUp, createBoss, createHazard } from './entities.js';
 import { WORLD_W, WORLD_ALT } from './constants.js';
-import { SPAWNING, PACING, SHORTCUT } from './gameconfig.js';
+import { SPAWNING, PACING, SHORTCUT, RUN } from './gameconfig.js';
+import { LANDSCAPES, CONDITIONS, createRoute, routeValue, routeName } from './routes.js';
+import { applySkill, outfit } from './skills.js';
 import { scheduleShortcut } from './shortcut.js';
 import { sfxBossWarning, sfxRest, setMusicIntensity } from './audio.js';
 import { createWorldObjects } from './worldobjects.js';
@@ -8,16 +10,15 @@ import { createWorldObjects } from './worldobjects.js';
 // ── Wave spawner ──
 // Continuously spawns enemies in patterns. Difficulty ramps over time.
 
-// Scale enemy HP and speed based on current difficulty
-export function scaleEnemy(e, difficulty) {
-  const d = difficulty;
-  // HP scaling
+// Scale enemy HP and speed to the level and the route
+export function scaleEnemy(world, e) {
+  const d = world.difficulty;
+  let hpMult = e.isFuelRock ? 1 : routeValue(world, 'enemyHp');
   if (d >= SPAWNING.hpScaleStart) {
     const over = d - SPAWNING.hpScaleStart;
-    const hpMult = 1 + over * SPAWNING.hpScaleRate + over * over * SPAWNING.hpScaleAccel;
-    e.hp = Math.ceil(e.hp * hpMult);
-    e.maxHp = e.hp;
+    hpMult *= 1 + over * SPAWNING.hpScaleRate + over * over * SPAWNING.hpScaleAccel;
   }
+  e.hp = e.maxHp = hpMult === 1 ? e.hp : Math.ceil(e.hp * hpMult);
   // Speed scaling
   if (d >= SPAWNING.speedScaleStart) {
     const spdMult = 1 + (d - SPAWNING.speedScaleStart) * SPAWNING.speedScaleRate;
@@ -46,8 +47,30 @@ function findClearX(world, minX, maxX, placed) {
 }
 const randomAlt = (margin = 40) => margin + Math.random() * (WORLD_ALT - margin * 2);
 
-export function createWorld() {
+// skills: { id: true } from the tree. A pure run ignores them and plays with every card instead.
+export function createWorld({ skills = {}, pure = true, threat = 0, route = createRoute(0) } = {}) {
   return {
+    pure,
+    threat: pure ? 0 : threat, // see THREAT in gameconfig.js
+    skills: pure ? {} : { ...skills },
+    route,                // landscape and conditions, see routes.js
+    sector: 0,            // landscapes behind you
+    visited: [route.landscape],
+    bossDown: false,      // the landscape's boss is dead
+    cleared: false,       // time for the hangar
+    won: false,
+    ticks: 0,             // frames flown, unlike gameTimer this never stops for a boss
+    salvage: 0,           // found this run
+    banked: 0,            // how much of it is already saved
+    spent: 0,             // and how much went into this ship
+    repairs: 0,           // each one makes the next dearer
+    salvageStock: 0,      // chunks the next kills will drop
+    salvageStreak: 0, salvageStreakTimer: 0,
+    rerolls: 0,
+    headStart: false,     // a card to pick before the next launch
+    secondWind: false,
+    picksLeft: 1,         // cards to take from the current offer
+    bonusOffer: false,    // the offer came from a skill, not from a peak
     enemies: [],
     bullets: [],
     powerups: [],
@@ -101,20 +124,83 @@ function startSurge(world) {
   setMusicIntensity(2);
 }
 
-export function enterRest(world) {
+// boss: this was the end of the landscape
+export function enterRest(world, boss = false) {
   world.phase = 'rest';
   world.phaseTimer = 0;
   world.offerTaken = false;
-  world.banner = { text: 'SECTOR CLEAR', sub: 'BREATHE', color: '#7dffc4', timer: 110 };
+  world.bossDown = boss;
+  world.banner = boss ? { text: `${routeName(world.route)} CLEAR`, sub: 'COLLECT YOUR SALVAGE', color: '#7dffc4', timer: 130 }
+    : { text: 'SWARM CLEAR', sub: 'BREATHE', color: '#7dffc4', timer: 110 };
   sfxRest();
   setMusicIntensity(0);
 }
 
-// Called once the player has picked an upgrade
+// A card outside the usual rhythm, from a skill
+export function offerBonus(world) {
+  world.offerReady = world.bonusOffer = true;
+}
+
+// How many cards the offer that just opened is worth
+export function countPicks(world) {
+  if (world.bonusOffer || !world.bossDown) return 1;
+  return routeValue(world, 'bossCards') + (world.skills.doubleDown ? 1 : 0);
+}
+
+// Called once the player has picked their last card
 export function finishOffer(world) {
   world.offerReady = false;
+  if (world.bonusOffer) { world.bonusOffer = false; return; }
   world.offerTaken = true;
   world.phaseTimer = 0;
+  if (world.bossDown) world.cleared = true;
+}
+
+// ── Start of a run ──
+export function startRun(world, players) {
+  const owned = Object.keys(world.skills);
+  world.skills = {};
+  for (const id of owned) applySkill(id, world, players);
+  beginLandscape(world, players);
+}
+
+// ── Out of the hangar ── everything about the ship and the run carries over, the canyon is new
+export function nextLandscape(world, players, route) {
+  world.sector++;
+  world.route = route;
+  world.visited.push(route.landscape);
+  beginLandscape(world, players);
+}
+
+function beginLandscape(world, players) {
+  const level = world.sector * SPAWNING.bossEvery; // levels keep counting up through the run
+  Object.assign(world, {
+    enemies: [], bullets: [], powerups: [], hazards: [], queue: [],
+    boss: null, bombEffect: null, gap: null, tunnel: null, notice: null, graze: null,
+    phase: 'build', phaseTimer: 0, spawnTimer: 40, hazardTimer: 0, fuelRockTimer: 0,
+    gameTimer: level * SPAWNING.difficultyRampFrames, difficulty: level + 1,
+    lastPeak: level, lastBossLevel: level,
+    bossDown: false, cleared: false, offerReady: false, offerTaken: false, bonusOffer: false,
+    salvageStock: 0, fade: 0, screenFlash: 0, hurtFlash: 0, hitStop: 0, bombSlowMo: 0,
+    worldObjects: createWorldObjects(),
+  });
+  if (world.skills.reroll) world.rerolls = 1;
+  outfit(world, players);
+  scheduleShortcut(world, SHORTCUT.firstDelay);
+  const alive = players.filter(p => p.alive);
+  alive.forEach((p, i) => {
+    p.x = p.prevX = WORLD_W / 2 - p.w / 2 + (i - (alive.length - 1) / 2) * 132;
+    p.alt = p.prevAlt = WORLD_ALT / 2;
+    Object.assign(p, { vx: 0, valt: 0, lock: null, overdrive: 0, speedBoost: 0, rollTimer: 0, rollCooldown: 0, fireCooldown: 0, rocketCooldown: 0 });
+    p.invincibleTimer = Math.max(p.invincibleTimer, 60);
+  });
+  const n = world.sector + 1, { landscape, conditions } = world.route;
+  const notes = (world.threat && !world.sector ? [`THREAT ${world.threat}`] : []).concat(conditions.filter(id => id !== 'clear').map(id => CONDITIONS[id].name));
+  world.banner = {
+    text: LANDSCAPES[landscape].name, color: LANDSCAPES[landscape].color, timer: 130,
+    sub: [n <= RUN.landscapes ? `LANDSCAPE ${n} OF ${RUN.landscapes}` : `ENDLESS, LANDSCAPE ${n}`, ...notes].join('   '),
+  };
+  if (world.headStart) { world.headStart = false; offerBonus(world); }
 }
 
 function updateRest(world) {
@@ -145,19 +231,22 @@ export function updateGround(world, players) {
 }
 
 export function spawnEnemies(world) {
-  world.gameTimer++;
+  if (!world.boss && !world.bossDown) world.gameTimer++; // the level stands still for a boss
 
   // Ramp difficulty
   world.difficulty = 1 + Math.floor(world.gameTimer / SPAWNING.difficultyRampFrames);
 
   if (world.phase === 'rest') { updateRest(world); return; }
 
+  if (world.salvageStreakTimer > 0 && --world.salvageStreakTimer === 0) world.salvageStreak = 0;
+  world.salvageStock = Math.min(RUN.salvageStock, world.salvageStock + 1 / RUN.salvageEvery);
+
   // Hazard spawning: starts at difficulty 3, gets more frequent
   if (world.difficulty >= SPAWNING.hazardStartsAt) {
     world.hazardTimer--;
     if (world.hazardTimer <= 0) {
       const rate = Math.max(SPAWNING.hazardMinRate, SPAWNING.hazardBaseRate - world.difficulty * SPAWNING.hazardRateReduction);
-      world.hazardTimer = rate + Math.random() * rate * 0.5;
+      world.hazardTimer = (rate + Math.random() * rate * 0.5) / routeValue(world, 'hazards');
       const x = 30 + Math.random() * (WORLD_W - 60);
       world.hazards.push(createHazard(x - 40, -40, randomAlt(60)));
     }
@@ -167,7 +256,7 @@ export function spawnEnemies(world) {
   const bossEvery = SPAWNING.bossEvery;
   const bossLevel = Math.floor(world.difficulty / bossEvery) * bossEvery;
   if (bossLevel >= bossEvery && bossLevel > world.lastBossLevel && !world.boss) {
-    world.boss = createBoss(bossLevel);
+    world.boss = createBoss(bossLevel, routeValue(world, 'bossHp'));
     world.lastBossLevel = bossLevel;
     world.lastPeak = Math.max(world.lastPeak, bossLevel);
     world.phase = 'boss';
@@ -187,7 +276,7 @@ export function spawnEnemies(world) {
   // Fuel rocks: spawn periodically (more often at higher difficulty)
   world.fuelRockTimer--;
   if (world.fuelRockTimer <= 0) {
-    world.fuelRockTimer = Math.max(300, 600 - world.difficulty * 15);
+    world.fuelRockTimer = Math.max(300, 600 - world.difficulty * 15) / routeValue(world, 'fuelRocks');
     const x = findClearX(world, 60, WORLD_W - 60, []);
     const e = createEnemy('fuelRock', x, -40);
     e.pattern = Math.random() > 0.5 ? 'straight' : 'zigzag';
@@ -198,11 +287,11 @@ export function spawnEnemies(world) {
   // Don't spawn during boss fight
   if (world.boss) return;
 
-  let rateMult = 1;
+  let rateMult = 1 / routeValue(world, 'spawns');
   if (world.phase === 'surge') {
     if (--world.phaseTimer <= 0) { enterRest(world); return; }
     if (world.phaseTimer > PACING.surgeFrames) return; // the quiet before it hits
-    rateMult = PACING.surgeRateMult;
+    rateMult *= PACING.surgeRateMult;
   }
 
   const spawnRate = rateMult * Math.max(
@@ -253,7 +342,7 @@ function spawnSmalls(world, maxCount) {
   for (let i = 0; i < count; i++) {
     const x = findClearX(world, 40, WORLD_W - 40, placed);
     placed.push(x);
-    const e = scaleEnemy(createEnemy('small', x, -20 - i * 50), d);
+    const e = scaleEnemy(world, createEnemy('small', x, -20 - i * 50));
     e.pattern = Math.random() > 0.5 ? 'straight' : 'zigzag';
     e.patternData = { amp: 30 + Math.random() * 45, ampAlt: 15 + Math.random() * 40, freq: 0.012 + Math.random() * 0.012, phase: Math.random() * Math.PI * 2 };
     world.enemies.push(e);
@@ -268,7 +357,7 @@ function spawnSmallWave(world) {
   const swing = (Math.random() - 0.5) * 120, phase = Math.random() * Math.PI * 2;
   for (let i = 0; i < count; i++) {
     const wing = Math.ceil(i / 2), side = i % 2 ? 1 : -1;
-    const e = scaleEnemy(createEnemy('small', baseX + side * wing * 44, -20 - wing * 34, baseAlt + wing * 14), d);
+    const e = scaleEnemy(world, createEnemy('small', baseX + side * wing * 44, -20 - wing * 34, baseAlt + wing * 14));
     e.pattern = 'vformation';
     e.patternData = { swing, phase, originX: e.x };
     world.enemies.push(e);
@@ -278,7 +367,7 @@ function spawnSmallWave(world) {
 function spawnMedium(world) {
   const d = world.difficulty;
   const x = 60 + Math.random() * (WORLD_W - 120);
-  const e = scaleEnemy(createEnemy('medium', x, -40), d);
+  const e = scaleEnemy(world, createEnemy('medium', x, -40));
   e.pattern = Math.random() > 0.5 ? 'zigzag' : 'straight';
   e.patternData = { amp: 50, ampAlt: 30, freq: 0.015, phase: Math.random() * Math.PI * 2 };
   world.enemies.push(e);
@@ -287,7 +376,7 @@ function spawnMedium(world) {
 function spawnBig(world) {
   const d = world.difficulty;
   const x = 100 + Math.random() * (WORLD_W - 200);
-  const e = scaleEnemy(createEnemy('big', x, -60), d);
+  const e = scaleEnemy(world, createEnemy('big', x, -60));
   e.pattern = 'zigzag';
   e.patternData = { amp: 80, ampAlt: 35, freq: 0.01, phase: 0 };
   world.enemies.push(e);
@@ -296,7 +385,7 @@ function spawnBig(world) {
 function spawnShielded(world) {
   const d = world.difficulty;
   const x = 60 + Math.random() * (WORLD_W - 120);
-  const e = scaleEnemy(createEnemy('shielded', x, -40), d);
+  const e = scaleEnemy(world, createEnemy('shielded', x, -40));
   e.pattern = Math.random() > 0.5 ? 'zigzag' : 'straight';
   e.patternData = { amp: 40, ampAlt: 40, freq: 0.018, phase: Math.random() * Math.PI * 2 };
   world.enemies.push(e);
@@ -309,7 +398,7 @@ function spawnKamikaze(world) {
   for (let i = 0; i < count; i++) {
     const x = findClearX(world, 40, WORLD_W - 40, placed);
     placed.push(x);
-    const e = scaleEnemy(createEnemy('kamikaze', x, -20 - i * 60), d);
+    const e = scaleEnemy(world, createEnemy('kamikaze', x, -20 - i * 60));
     world.enemies.push(e);
   }
 }
@@ -317,7 +406,7 @@ function spawnKamikaze(world) {
 function spawnSpawner(world) {
   const d = world.difficulty;
   const x = 80 + Math.random() * (WORLD_W - 160);
-  const e = scaleEnemy(createEnemy('spawner', x, -60), d);
+  const e = scaleEnemy(world, createEnemy('spawner', x, -60));
   e.pattern = 'straight';
   world.enemies.push(e);
 }
@@ -329,7 +418,7 @@ function spawnMines(world) {
   for (let i = 0; i < count; i++) {
     const x = findClearX(world, 40, WORLD_W - 40, placed);
     placed.push(x);
-    const e = scaleEnemy(createEnemy('mine', x, -20 - i * 70), d);
+    const e = scaleEnemy(world, createEnemy('mine', x, -20 - i * 70));
     world.enemies.push(e);
   }
 }
@@ -341,7 +430,7 @@ function spawnSideEntry(world) {
   const targetX = 80 + Math.random() * (WORLD_W - 160), alt = randomAlt(70);
   for (let i = 0; i < count; i++) {
     const x = fromLeft ? -160 - i * 46 : WORLD_W + 120 + i * 46;
-    const e = scaleEnemy(createEnemy('small', x, 120 + Math.random() * 60, alt + i * 12 - count * 6), d);
+    const e = scaleEnemy(world, createEnemy('small', x, 120 + Math.random() * 60, alt + i * 12 - count * 6));
     e.pattern = fromLeft ? 'leftEntry' : 'rightEntry';
     e.patternData = { targetX: targetX, entered: false };
     world.enemies.push(e);

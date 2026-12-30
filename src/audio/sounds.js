@@ -351,9 +351,74 @@ export function createSounds(mix, getRoot) {
     if (ready('menu', 0.03)) play(sample('tick'), { bus: 'info', gain: db(-7), rate: spread(0.02), echo: 0.05 });
   }
 
+  // ── Hangar and salvage ──
+  function salvage(step) {
+    if (!ready('salvage', 0.045)) return;
+    // Half a tone up per piece in a row, never more than a fourth, and a touch softer each time
+    const n = clamp(Math.floor(step) || 0, 0, 10);
+    play(next('clink'), { bus: 'info', gain: db(-13.5 - n * 0.2), rate: 2 ** (n / 24) * spread(0.012), echo: 0.05, group: 'salvage', max: 3 });
+  }
+  function skill() {
+    if (!ready('skill', 0.1)) return;
+    play(next('latch'), { bus: 'info', gain: db(-6), echo: 0.14, group: 'latch', max: 2 });
+    [0, 3].forEach((step, i) => note('rise', cue(step), { gain: db(-10 - i * 3), delay: 0.2, echo: 0.25, group: 'rise', max: 4 }));
+    [5, 7, 8].forEach((step, i) => note('chime', cue(step), { gain: db(-13), delay: 0.47 + i * 0.07, echo: 0.3, group: 'skillNote', max: 6 }));
+    mix.duckMusic(5, 0.7, 0.3);
+  }
+  function repair() {
+    if (ready('repair', 0.1)) play(next('repair'), { bus: 'info', gain: db(-6), rate: spread(0.03), echo: 0.12, group: 'repair', max: 2 });
+  }
+  function reroll() {
+    if (ready('reroll', 0.08)) play(next('shuffle'), { bus: 'info', gain: db(-7.5), rate: spread(0.03), echo: 0.06, group: 'reroll', max: 2 });
+  }
+  function route() {
+    if (ready('route', 0.08)) note('confirm', cue(0, -1), { gain: db(-7), echo: 0.12, group: 'route', max: 2 });
+  }
+  function launch() {
+    if (!ready('launch', 0.3)) return;
+    play(next('latch'), { bus: 'info', gain: db(-13), rate: 0.8, echo: 0.2, group: 'latch', max: 2 });
+    play(sample('launch'), { bus: 'info', gain: db(-7.5), echo: 0.22, group: 'launch', max: 1 });
+    mix.duckMusic(5, 0.85, 0.35);
+  }
+  function secondWind() {
+    if (!ready('secondWind', 0.3)) return;
+    // Everything else holds its breath until the engine catches at 0.66 s
+    mix.duckBed(16, 0.6, 0.08);
+    mix.duckMusic(6, 1, 0.4);
+    play(sample('secondWind'), { bus: 'info', gain: db(-1), echo: 0, group: 'secondWind', max: 1 });
+    [0, 3, 5].forEach((step, i) => note('stab', cue(step, -1), { gain: db(-13 - i), delay: 0.67, echo: 0.3, group: 'secondWindNote', max: 3 }));
+  }
+  // Three calls and an answer: sixth, seventh, and home in major. Same instruments and drums as the score.
+  function victory() {
+    if (!ready('victory', 2)) return;
+    const root = getRoot() + 24, s16 = 0.125;
+    const horn = (at, semis, long, level) => note('horn', root + semis, { gain: db(level), delay: at * s16, length: long * s16, echo: 0.22 });
+    const chord = (at, semis, long, level) => semis.forEach(n => horn(at, n, long, level));
+    const drum = (name, at, level, rate = 1) => play(sample(name), { bus: 'info', gain: db(level), rate, delay: at * s16, echo: 0.15 });
+    // [16th, semitones above the root, length]
+    [[0, 7, 0.7], [1, 7, 0.7], [2, 7, 0.7], [3, 12, 4.6], [8, 10, 0.8], [9, 14, 3.6], [13, 14, 0.7], [14, 14, 0.7],
+      [15, 16, 3.6], [19, 16, 0.7], [20, 17, 0.7], [21, 19, 18]].forEach(([at, n, long]) => horn(at, n, long, -10));
+    chord(3, [-4, 0, 3, 8], 4.6, -17);
+    chord(9, [-2, 2, 5, 10], 5.6, -17);
+    chord(15, [0, 4, 7, 12], 5.4, -17);
+    chord(21, [0, 4, 7, 12], 18, -16);
+    [[3, -16, 5], [9, -14, 5], [15, -12, 5], [21, -12, 14]].forEach(([at, n, long]) => {
+      note('bass', root + n, { gain: db(-11), delay: at * s16, length: long * s16, echo: 0.05 });
+      drum('kick', at, -10);
+    });
+    [0, 1, 2, 13, 14, 19, 20].forEach((at, i) => drum('snare', at, -19 + (i % 3)));
+    [16.5, 18].forEach((at, i) => drum('tom', at, -15, 1.3 - i * 0.2));
+    drum('crash', 3, -23);
+    drum('crash', 21, -19);
+    // Sparks that rain up over the last chord
+    [12, 16, 19, 24, 28, 31].forEach((n, i) => note('chime', root + n, { gain: db(-18 - i * 0.6), delay: (22 + i) * s16, echo: 0.5 }));
+    mix.duckMusic(26, 4.4, 0.6);
+  }
+
   return {
     shoot, rocket, playerHit, shield, bomb, denied, roll, perfect, secret, shortcut, graze, powerup, fuelPickup, fuelWarning, lock,
     hit, armorHit, explosion, zap, enemyShoot, flyby, bossExplosion, resetBossDeath, bossWarning, charge,
     comboStep, comboTier, comboLost, rest, upgrade, overdrive, overdriveBeep, menuSelect,
+    salvage, skill, repair, reroll, route, launch, secondWind, victory,
   };
 }

@@ -14,6 +14,7 @@ import { Tunnel } from './tunnel.js';
 import { ModelSet, Pool, rgb } from './instances.js';
 import { cockpitGeometry, gunGeometry, MODELS } from './models.js';
 import { EffectLayer, FX } from './fx.js';
+import { Hangar } from './hangar.js';
 import { WORLD_W, WORLD_ALT, PLAYER_Y, C } from '../constants.js';
 import { OVERDRIVE, BOSS, SPAWNING, TELEGRAPH, ROLL, SHORTCUT } from '../gameconfig.js';
 import { SHIPS } from '../entities.js';
@@ -32,7 +33,7 @@ const mixv = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t,
 
 const FIRE = rgb('#ff7a2a'), VOLT = rgb('#6fc8ff'), GOLD = rgb('#ffc53d'), WHITE = rgb('#ffffff');
 const DANGER = rgb('#ff2450'), OIL = rgb('#5a3f1c'), SHIELD = rgb('#4f8dff'), ORANGE = rgb('#ff8a1f');
-const POWER = rgb(C.powerup), FLAME = rgb('#5ab4ff'), SMOKE = rgb('#5b5654'), OPEN = rgb('#ffe14d'), LOCK = rgb('#3df6ff');
+const SCRAP = rgb('#ff6a1f'), SOOT = rgb('#2a0f06'), POWER = rgb(C.powerup), FLAME = rgb('#5ab4ff'), SMOKE = rgb('#5b5654'), OPEN = rgb('#ffe14d'), LOCK = rgb('#3df6ff');
 
 // Engine positions per ship, already in scene axes: [x, z, size]
 const ENGINES = [[4.6, 22, 1], [5.4, 20, 1.15], [7, 24, 1.35], [9.5, 18, 1.1], [5, 14, 0.95]];
@@ -63,9 +64,34 @@ export class GameScene {
     this.props = new Map(); // scenery by slot along the canyon
     this.dust = Array.from({ length: 70 }, () => ({ x: (Math.random() - 0.5) * 900, y: Math.random() * 420 - 40, z: -Math.random() * 1500 }));
     this.look = new WeakMap(); // smoothed banking per entity
+    this.hangar = null; // built piece by piece while the menu shows
+    this.glare = 0;     // daylight left over from a launch
+    this.nextEnvironment = 1.2;
   }
 
   environment(biome) { return this.environments[biome] || (this.environments[biome] = createEnvironment(this.stage, biome)); }
+
+  // Put a landscape on screen at once: colors, reflections and freshly planted scenery
+  enterLandscape(index) {
+    this.terrain.snap(index);
+    this.props.clear();
+    this.environment(this.terrain.biome);
+  }
+
+  // One more piece of the hangar. Returns true once it is complete.
+  prepareHangar() {
+    const { stage } = this;
+    if (!this.hangar) this.hangar = new Hangar(stage.scene, stage.renderer, SHIPS.map((_, i) => this.models.pools[`ship${i}`]));
+    else if (!this.hangar.ready) {
+      this.hangar.buildNext();
+      if (this.hangar.ready) { // have the shader ready too, compiled for the target the scene is drawn to
+        stage.renderer.setRenderTarget(stage.sceneTarget);
+        stage.renderer.compile(this.hangar.group, stage.camera, stage.scene);
+        stage.renderer.setRenderTarget(null);
+      }
+    }
+    return this.hangar.ready;
+  }
 
   buildCockpit() {
     const b = viewBounds(), hw = (b.right - b.left) / 2, hh = (b.bottom - b.top) / 2;
@@ -81,7 +107,8 @@ export class GameScene {
   project(x, y, alt) { return this.stage.project(X(x), alt, Z(y)); }
   light(p, power, color) { this.lights.push({ ...p, power, color }); }
 
-  // view: { mode: 'menu' | 'game', world, players, coop, alpha, dt, timeScale, ship, unlocked, dim }
+  // view: { mode: 'menu' | 'game' | 'hangar', world, players, coop, alpha, dt, timeScale, ship, unlocked, shipSwap, dim }
+  // In the hangar also landscape (0-3, what lies outside) and launch (0-1, the ship leaving)
   render(view) {
     const { dt, world, players } = view;
     const sdt = dt * view.timeScale; // scenery slows with the action
@@ -90,27 +117,37 @@ export class GameScene {
     this.alpha = view.alpha;
     this.sdt = Math.max(sdt, 1e-4);
     this.lights.length = 0;
-    const inGame = view.mode === 'game';
+    const inGame = view.mode === 'game', inHangar = view.mode === 'hangar';
     // Prepare one more landscape's reflections every second or so, away from the action
-    if (!inGame && this.environments.length < BIOMES.length && this.menuTime > this.environments.length * 1.2) this.environment(this.environments.length);
+    if (!inGame && this.menuTime > this.nextEnvironment) {
+      const missing = BIOMES.findIndex((_, i) => !this.environments[i]);
+      if (missing >= 0) this.environment(missing);
+      this.nextEnvironment = missing >= 0 ? this.menuTime + 1.2 : Infinity;
+    }
+    if (inHangar) while (!this.prepareHangar());
+    else if (!inGame && this.menuTime > 0.8 && this.menuTime - (this.hangarStep || 0) > 0.16 && !(this.hangar && this.hangar.ready)) { this.hangarStep = this.menuTime; this.prepareHangar(); }
+    if (this.hangar) this.hangar.group.visible = inHangar;
     const lead = inGame ? players.find(p => p.alive) || players[0] : null;
     this.outside = inGame && (this.chase || view.coop || !lead.alive);
     this.nearest = this.outside ? (view.coop ? 200 : 62) : -12; // things closer to the lens than this are dropped
 
     const difficulty = inGame ? world.difficulty : 1;
-    const biome = inGame ? Math.floor((difficulty - 1) / SPAWNING.bossEvery) : 0;
+    const biome = inHangar ? view.landscape || 0 : !inGame ? 0 : world.route ? world.route.landscape : Math.floor((difficulty - 1) / SPAWNING.bossEvery);
+    if (inHangar && this.terrain.biome !== biome) this.enterLandscape(biome);
     const overdrive = inGame && players.some(p => p.alive && p.overdrive > 0);
     const tunnel = inGame ? world.tunnel : null;
-    this.speed = inGame ? world.ground * 60 * DEPTH : 260;
+    this.speed = inGame ? world.ground * 60 * DEPTH : inHangar ? 34 : 260; // the carrier creeps along
     this.terrain.update(sdt, this.speed, biome, this.time);
     this.sky.material.uniforms.uTime.value = this.time;
+    this.terrain.clearAir = inHangar ? 6400 : 3700; // the bay door frames a distant view
     this.applyPalette(tunnel);
+    if (inHangar) { this.stage.scene.fog.near = 1200; this.stage.scene.fog.far = 7600; }
 
     this.placeCamera(view, lead, overdrive); // first, so drawing can skip what is off screen
     this.terrain.group.visible = this.sky.visible = !tunnel;
     this.tunnel.mesh.visible = !!tunnel;
     if (tunnel) this.drawTunnel(tunnel, lead); else this.drawScenery(sdt);
-    this.drawDust(sdt);
+    if (!inHangar) this.drawDust(sdt);
     if (inGame) {
       if (!tunnel) this.drawWorldObjects(world);
       if (world.gap) this.drawGap(world.gap);
@@ -123,6 +160,8 @@ export class GameScene {
       this.drawBarrier(world);
       this.drawEffects();
       if (!this.outside) this.drawCockpit(lead, world);
+    } else if (inHangar) {
+      this.hangar.draw(this.fx, this.menuTime, dt, this.terrain.palette, view, rgb(SHIPS[view.ship].color), ENGINES[view.ship]);
     } else {
       this.drawMenu(view);
     }
@@ -141,7 +180,9 @@ export class GameScene {
 
     const u = this.stage.finish.uniforms;
     const last = inGame && players.some(p => p.alive && p.lives === 1 && p.shieldHP <= 0);
-    u.uFlash.value = inGame ? clamp(world.screenFlash / 10, 0, 1) * 0.28 : 0;
+    // Out of the hangar into full daylight, which then fades over the first moments of flight
+    this.glare = inHangar ? Math.pow(clamp(((view.launch || 0) - 0.62) / 0.34, 0, 1), 1.6) : Math.max(0, this.glare - dt * 2.2);
+    u.uFlash.value = (inGame ? clamp(world.screenFlash / 10, 0, 1) * 0.28 : 0) + this.glare * 1.1;
     u.uHurt.value = inGame ? world.hurtFlash / 24 : 0;
     u.uDanger.value = last ? 0.16 + 0.12 * Math.sin(this.time * 5) : 0;
     u.uGold.value += ((overdrive ? 0.3 : 0) - u.uGold.value) * 0.1;
@@ -181,6 +222,11 @@ export class GameScene {
 
   placeCamera(view, lead, overdrive) {
     const { stage, menuTime: t } = this;
+    if (view.mode === 'hangar') {
+      stage.updateCamera(view.dt, this.hangar.pose(t, view.launch || 0));
+      this.sky.position.copy(stage.camera.position);
+      return;
+    }
     if (!lead) {
       stage.updateCamera(view.dt, { x: Math.sin(t * 0.11) * 60, y: 96 + Math.sin(t * 0.23) * 14, z: 0, yaw: Math.sin(t * 0.09) * 0.07, pitch: 0.13, roll: Math.sin(t * 0.13) * 0.025, zoom: 1 });
       this.sky.position.copy(stage.camera.position);
@@ -231,6 +277,7 @@ export class GameScene {
   // ── Scenery ──
   drawScenery(dt) {
     const { fx, models, terrain } = this, { palette, rock } = terrain;
+    const camera = this.stage.camera.position, inside = this.hangar && this.hangar.group.visible; // seen only through the bay door
     const straw = _straw.copy(palette.plant).lerp(palette.high, 0.45);
     const SLOT = 74, first = Math.floor((terrain.scroll - 200) / SLOT), last = Math.floor((terrain.scroll + 3500) / SLOT);
     for (const slot of this.props.keys()) if (slot < first || slot > last) this.props.delete(slot);
@@ -240,7 +287,9 @@ export class GameScene {
       for (const p of list) {
         if (p.cover && terrain.scroll - p.s < -1250) continue; // too small to see from there
         const accent = p.tint === 'mid' ? rock : p.tint === 'straw' ? straw : palette[p.tint];
-        const z = terrain.scroll - p.s, far = p.lod && z < -760 / Math.max(0.7, p.scale) - 160;
+        const z = terrain.scroll - p.s;
+        if (inside && !Hangar.inDoorway(p.x, z, 60 * p.scale + (p.model === 'arch' || p.model === 'gate' ? 500 : 0), camera)) continue;
+        const far = p.lod && (inside || z < -760 / Math.max(0.7, p.scale) - 160);
         models.draw(far ? p.lod : p.model, p.x, p.y, z, { ry: p.ry, scale: p.scale, sy: p.sy, accent });
         if (p.shadow && z < 160) {
           const fade = p.lit * clamp(1 - (-z - 900) / 1300, 0, 1);
@@ -597,6 +646,14 @@ export class GameScene {
         const t = (time * 1.2) % 1;
         fx.add(FX.RING, x, y, z, 60 + 160 * t, 60 + 160 * t, GOLD, 1, t);
         this.light({ x, y, z }, 2, GOLD);
+      } else if (pu.kind === 'salvage') {
+        // Tumbling scrap that never hides its gear for long. No ring and no beam: those belong to fuel and overdrive.
+        // It sits on a dark patch, so it stands out from orange rock too, and a glint catches the eye.
+        const size = (pu.big ? 1.7 : 1) * clamp(-z / 620, 1, 1.5), spin = time * 2.2 + pu.x, glint = Math.pow(Math.max(0, Math.sin(time * 5 + pu.x)), 12);
+        fx.add(FX.DARK, x, y, z - 12, 58 * size, 58 * size, SOOT, 0.6);
+        models.draw('salvage', x, y, z, { rz: spin, rx: Math.sin(spin * 0.7) * 0.8, ry: Math.cos(spin * 0.9) * 0.8, scale: size });
+        fx.glow(x, y, z - 8, 60 * size, SCRAP, 0.6);
+        if (glint > 0.05) fx.glow(x + 4 * size, y + 4 * size, z + 9 * size, 26 * size, WHITE, glint);
       } else {
         const color = rgb(POWERUP_COLOR[pu.kind]);
         models.draw('capsule', x, y, z, { rz: time * 0.9, accent: color });
@@ -678,7 +735,7 @@ export class GameScene {
   drawBarrier(world) {
     const w = world.bombEffect;
     if (!w || w.type !== 'wall') return;
-    const fade = Math.min(1, w.timer / 30, (300 - w.timer) / 10 + 0.1);
+    const fade = Math.min(1, w.timer / 30, (w.length - w.timer) / 10 + 0.1);
     this.fx.add(FX.HEX, 0, WORLD_ALT / 2, Z(w.y), WORLD_W + 200, WORLD_ALT + 220, POWER, 0.6 * fade);
   }
 
@@ -729,10 +786,10 @@ export class GameScene {
   }
 
   // ── Menu ── drawn in camera space, so it lines up with the HUD text
-  drawMenu({ ship, unlocked, shipSwap }) {
+  drawMenu({ ship, unlocked, shipSwap, logo = true }) {
     const t = this.menuTime, m = this.menuModels, fx = this.menuFx;
-    const title = 'RESCRAMBLE', s = 8.4, advance = 5.35 * s, color = rgb(SHIPS[ship].color);
-    for (let i = 0; i < title.length; i++) {
+    const title = 'RESCRAMBLE', s = Math.min(8.4, this.halfWidth * 0.0305), advance = 5.35 * s, color = rgb(SHIPS[ship].color);
+    if (logo) for (let i = 0; i < title.length; i++) {
       const x = (i - (title.length - 1) / 2) * advance, wave = Math.sin(t * 1.4 - i * 0.5);
       m.draw(`letter${title[i]}`, x, 222 + wave * 2, 30, { scale: s, sz: 1.6, rx: -0.12, ry: Math.sin(t * 0.6) * 0.22 - x * 0.0004, accent: i < 2 ? rgb('#e0213f') : rgb('#9fb0d6') });
     }

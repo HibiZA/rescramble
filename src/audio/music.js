@@ -78,14 +78,15 @@ export function createMusic(mix, startBiome, startIntensity) {
   const delayIn = make('Gain', { gain: 0.34 });
   const left = make('Delay', { delayTime: beat() * 0.75 }), right = make('Delay', { delayTime: beat() * 0.75 });
   const damp = make('BiquadFilter', { type: 'lowpass', frequency: 2600, Q: 0.4 }), feed = make('Gain', { gain: 0.42 });
-  const panL = make('StereoPanner', { pan: -0.75 }, lay.arp), panR = make('StereoPanner', { pan: 0.75 }, lay.arp);
+  const bounces = make('Gain', {}, lay.arp);
+  const panL = make('StereoPanner', { pan: -0.75 }, bounces), panR = make('StereoPanner', { pan: 0.75 }, bounces);
   delayIn.connect(damp); damp.connect(left); left.connect(right); right.connect(feed); feed.connect(damp);
   left.connect(panL); right.connect(panR);
   arpCut.connect(delayIn);
   const leadSend = make('Gain', { gain: 0.8 }, delayIn);
   lay.lead.connect(leadSend);
   const arpL = make('StereoPanner', { pan: -0.5 }, arpCut), arpR = make('StereoPanner', { pan: 0.5 }, arpCut);
-  const fixed = [out, pump, toEcho, ...Object.values(lay), padCut, arpCut, bassCut, drift, driftDepth, delayIn, left, right, damp, feed, panL, panR, leadSend, arpL, arpR];
+  const fixed = [out, pump, toEcho, ...Object.values(lay), padCut, arpCut, bassCut, drift, driftDepth, delayIn, left, right, damp, feed, bounces, panL, panR, leadSend, arpL, arpR];
 
   // ── Notes ──
   function hit(name, variant, time, gain, target, { rate = 1, length = 0 } = {}) {
@@ -162,6 +163,13 @@ export function createMusic(mix, startBiome, startIntensity) {
   function applyBiome(time) {
     biome = wantedBiome;
     land = LANDSCAPES[biome];
+    // Clear out the old key just before the bar line: its chord, and what still bounces in the delay
+    const clear = Math.max(ctx.currentTime, time - 0.14);
+    for (const p of pads) if (p.end > time) { p.amp.gain.cancelScheduledValues(clear); p.amp.gain.setTargetAtTime(0, clear, 0.045); p.source.stop(time + 0.4); }
+    pads = [];
+    for (const gain of [bounces.gain, feed.gain]) gain.setTargetAtTime(0, clear, 0.03);
+    bounces.gain.setTargetAtTime(1, time + 0.9, 0.05);
+    feed.gain.setTargetAtTime(0.42, time + 0.9, 0.05);
     left.delayTime.setTargetAtTime(beat() * 0.75, time, 0.05);
     right.delayTime.setTargetAtTime(beat() * 0.75, time, 0.05);
     toEcho.gain.setTargetAtTime(land.echo, time, 0.2);
@@ -249,16 +257,22 @@ export function createMusic(mix, startBiome, startIntensity) {
     drift.stop();
     for (const node of fixed) node.disconnect();
   }
+  function fade(time) {
+    for (const { gain } of [out, toEcho]) {
+      gain.cancelScheduledValues(ctx.currentTime);
+      gain.setTargetAtTime(0, ctx.currentTime, time);
+    }
+  }
   function stop(now = false) {
     if (stopped) return;
     stopped = true;
-    out.gain.cancelScheduledValues(ctx.currentTime);
-    out.gain.setTargetAtTime(0, ctx.currentTime, 0.28);
+    fade(0.28);
     if (now) dispose(); else mix.later(ctx.currentTime + 2, dispose);
   }
 
   return {
     tick, stop,
+    hurry() { fade(0.06); }, // the next piece wants to start: finish the fade-out sooner
     setIntensity(n) { wantedLevel = n; },
     setBiome(n) { wantedBiome = n; },
     root: () => land.root,

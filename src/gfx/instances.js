@@ -9,7 +9,8 @@ import { detailTexture } from './detail.js';
 // Physically based surfaces with fine detail worked out per pixel, plus accent paint,
 // glow, hit flash and additive tint.
 // aSurface: metalness, roughness, kind (0 hull plating, 1 rock, 2 foliage, 3 plain), baked shade
-export function createHullMaterial() {
+// moreKinds: GLSL for further kinds of surface. extend: may change the finished shader (see hangar.js)
+export function createHullMaterial({ moreKinds = '', extend = null } = {}) {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 1, roughness: 1, envMapIntensity: 1 });
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uDetail = { value: detailTexture() };
@@ -53,7 +54,8 @@ export function createHullMaterial() {
           diffuseColor.rgb *= 0.3 + 0.75 * n.b;
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.25, 1.12, 0.7), smoothstep(0.55, 0.8, n.b) * 0.6);
           relief = n.b * 1.6;
-        }`)
+        }
+        ${moreKinds}`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n        roughnessFactor = clamp(vSurface.y + roughAdd, 0.05, 1.0);')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n        metalnessFactor = vSurface.x * (1.0 - vMask.x * 0.45);')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -67,7 +69,9 @@ export function createHullMaterial() {
         float rim = pow(1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 3.0);
         totalEmissiveRadiance += mix(diffuseColor.rgb, vAccent, vMask.x) * vMask.y;
         totalEmissiveRadiance += vFx.yzw * (0.35 + rim) + vec3(vFx.x);`);
+    if (extend) extend(shader);
   };
+  if (extend) material.customProgramCacheKey = () => 'extended' + moreKinds + extend; // or three would reuse the plain one
   return material;
 }
 

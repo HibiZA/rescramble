@@ -83,10 +83,11 @@ setInterval(() => {
 }, 300_000);
 
 // ── Sanity bounds ──
-const MAX_SCORE = 999_999;
-const MAX_LEVEL = 100;
+const MAX_SCORE = 9_999_999;
+const MAX_LEVEL = 200;
 const MAX_KILLS = 50_000;
 const VALID_SHIPS = ['SCOUT', 'FALCON', 'FORTRESS', 'STRIKER', 'PHANTOM'];
+const VALID_MODES = ['pure', 'skills']; // without and with the skill tree
 const NAME_REGEX = /^[a-zA-Z0-9 _\-.]+$/;
 
 function sanitizeName(raw) {
@@ -120,13 +121,14 @@ app.post('/api/token', checkOrigin, (req, res) => {
 
 // ── GET /api/scores ──
 app.get('/api/scores', (req, res) => {
-  const scores = getTopScores(20);
+  const mode = VALID_MODES.includes(req.query.mode) ? req.query.mode : 'pure';
+  const scores = getTopScores(mode, 20);
   res.json(scores);
 });
 
 // ── POST /api/scores ──
 app.post('/api/scores', checkOrigin, rateLimit, (req, res) => {
-  const { name, score, level, kills, ship, token } = req.body;
+  const { name, score, level, kills, ship, mode, token } = req.body;
 
   // Validate token
   if (!token || typeof token !== 'string') {
@@ -164,6 +166,10 @@ app.post('/api/scores', checkOrigin, rateLimit, (req, res) => {
 
   const cleanShip = (typeof ship === 'string' && VALID_SHIPS.includes(ship)) ? ship : '';
 
+  // Older copies of the game send no mode. Anything else has to be one we know.
+  if (mode !== undefined && !VALID_MODES.includes(mode)) return res.status(400).json({ error: 'Invalid mode' });
+  const cleanMode = mode || 'pure';
+
   // Consistency check
   if (cleanLevel > 1 && cleanKills > 0) {
     // Chain-reaction builds reach about 160 kills per level in long runs
@@ -178,7 +184,7 @@ app.post('/api/scores', checkOrigin, rateLimit, (req, res) => {
     return res.status(409).json({ error: 'Duplicate submission' });
   }
 
-  const id = insertScore(cleanName, score, cleanLevel, cleanKills, cleanShip);
+  const id = insertScore(cleanName, score, cleanLevel, cleanKills, cleanShip, cleanMode);
   res.status(201).json({ id, name: cleanName, score });
 });
 

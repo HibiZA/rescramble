@@ -5,7 +5,8 @@ export const keys = {};
 const GAME_KEYS = new Set([
   'KeyA','KeyD','KeyW','KeyS','Space','Enter','Escape','KeyH','KeyB','KeyM','KeyR','KeyV','KeyQ','KeyE',
   'ArrowLeft','ArrowRight','ArrowUp','ArrowDown',
-  'Digit1','Digit2','Digit3','Numpad1','Numpad2','Numpad3',
+  'KeyT','KeyP','KeyF','KeyC','KeyX','KeyN',
+  'Digit1','Digit2','Digit3','Digit4','Numpad1','Numpad2','Numpad3','Numpad4',
 ]);
 const fresh = new Set();  // keys pressed since the last frame
 export const taps = [];   // clicks and taps since the last frame, in game coordinates
@@ -17,6 +18,7 @@ const ROLL_KEYS = { KeyQ: -1, KeyE: 1, ShiftLeft: 2 };
 export function clearQueued() { queued.ability = false; queued.roll = queued.roll2 = 0; }
 
 window.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return; // browser shortcuts are not for us
   if (!e.repeat) { fresh.add(e.code); if (e.code === 'KeyB') queued.ability = true; if (ROLL_KEYS[e.code]) queued.roll = ROLL_KEYS[e.code]; if (e.code === 'ShiftRight') queued.roll2 = 2; }
   keys[e.code] = true;
   if (GAME_KEYS.has(e.code)) e.preventDefault();
@@ -55,7 +57,7 @@ window.addEventListener('keydown', (e) => { if (/^(Key[WASD]|Arrow)/.test(e.code
 
 // ── Touch ──
 // Left thumb steers from wherever it lands, right side fires, the button above it is the ability
-export const touch = { steering: false, x: 0, y: 0, fire: false, ability: false, roll: false, used: false, origin: null };
+export const touch = { steering: false, x: 0, y: 0, fire: false, ability: false, roll: false, used: matchMedia('(hover: none) and (pointer: coarse)').matches, origin: null };
 let stickId = null;
 
 function updateTouch(tl) {

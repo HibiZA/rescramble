@@ -1,5 +1,6 @@
 import { SHIPS } from './entities.js';
-import { SPAWNING } from './gameconfig.js';
+import { SPAWNING, THREAT } from './gameconfig.js';
+import { SKILL_BY_ID, canBuy } from './skills.js';
 // ── Progress Tracking (localStorage) ──
 
 const STORAGE_KEY = 'vibetext-progress';
@@ -11,6 +12,10 @@ function defaultProgress() {
     totalKills: 0,
     bestTime: 0,         // frames survived in the longest run
     unlockedShips: [0],
+    salvage: 0,
+    skills: [],          // ids from skills.js
+    wins: 0,
+    bestLandscape: 0,    // most landscapes cleared in one run
   };
 }
 
@@ -28,6 +33,8 @@ export function loadProgress() {
     if (!Array.isArray(data.unlockedShips) || data.unlockedShips.length === 0) {
       data.unlockedShips = def.unlockedShips;
     }
+    for (const key of ['salvage', 'wins', 'bestLandscape']) if (!Number.isFinite(data[key]) || data[key] < 0) data[key] = 0;
+    data.skills = Array.isArray(data.skills) ? data.skills.filter(id => SKILL_BY_ID[id]) : [];
     // Ship 0 must always be unlocked
     if (!data.unlockedShips.includes(0)) data.unlockedShips.unshift(0);
     return data;
@@ -71,6 +78,8 @@ export function updateProgress(players, world) {
   // Update total kills (cumulative across all games)
   progress.totalKills += world.enemiesKilled;
 
+  progress.bestLandscape = Math.max(progress.bestLandscape, world.sector + (world.bossDown ? 1 : 0));
+
   // Check for newly unlocked ships
   const newUnlocks = checkUnlocks(progress);
   for (const idx of newUnlocks) {
@@ -82,6 +91,33 @@ export function updateProgress(players, world) {
   saveProgress(progress);
   return { progress, newUnlocks, previous };
 }
+
+// ── Salvage and skills ── always read and written fresh, so two open tabs cannot undo each other
+export function changeProgress(edit) {
+  const progress = loadProgress();
+  edit(progress);
+  saveProgress(progress);
+  return progress;
+}
+export const addSalvage = (n) => changeProgress(p => { p.salvage = Math.max(0, p.salvage + n); });
+export function buySkill(id) {
+  return changeProgress(p => {
+    const skill = SKILL_BY_ID[id];
+    if (!canBuy(skill, p)) return;
+    p.salvage -= skill.cost;
+    p.skills.push(id);
+  });
+}
+
+// ── Small choices worth remembering ──
+const PURE_KEY = 'rescramble-pure';
+export function loadPure() { try { return localStorage.getItem(PURE_KEY) === '1'; } catch (e) { return false; } }
+export function savePure(on) { try { localStorage.setItem(PURE_KEY, on ? '1' : '0'); } catch (e) { /* storage unavailable */ } }
+
+const THREAT_KEY = 'rescramble-threat';
+export const maxThreat = (progress) => Math.min(THREAT.max, progress.wins);
+export function loadThreat(progress) { try { return Math.min(maxThreat(progress), Math.max(0, Math.floor(+localStorage.getItem(THREAT_KEY)) || 0)); } catch (e) { return 0; } }
+export function saveThreat(n) { try { localStorage.setItem(THREAT_KEY, String(n)); } catch (e) { /* storage unavailable */ } }
 
 // ── Pilot name, remembered so saving a score is one key press ──
 const NAME_KEY = 'rescramble-name';

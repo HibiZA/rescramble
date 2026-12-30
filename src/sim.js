@@ -22,6 +22,7 @@ export function stepWorld(world, players, coopMode) {
   // Hit-stop: freeze frames on big impacts
   if (world.hitStop > 0) { world.hitStop--; return; }
 
+  world.ticks++;
   world.shake = 0;
   updateGround(world, players);
   updateShortcut(world, players);

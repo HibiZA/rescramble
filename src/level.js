@@ -1,7 +1,8 @@
 import { createEnemy, createPowerUp, createBoss, createHazard } from './entities.js';
-import { WORLD_W } from './constants.js';
-import { SPAWNING } from './gameconfig.js';
-import { sfxBossWarning, setMusicIntensity } from './audio.js';
+import { WORLD_W, WORLD_ALT } from './constants.js';
+import { SPAWNING, PACING, SHORTCUT } from './gameconfig.js';
+import { scheduleShortcut } from './shortcut.js';
+import { sfxBossWarning, sfxRest, setMusicIntensity } from './audio.js';
 import { createWorldObjects } from './worldobjects.js';
 
 // ── Wave spawner ──
@@ -12,7 +13,8 @@ export function scaleEnemy(e, difficulty) {
   const d = difficulty;
   // HP scaling
   if (d >= SPAWNING.hpScaleStart) {
-    const hpMult = 1 + (d - SPAWNING.hpScaleStart) * SPAWNING.hpScaleRate;
+    const over = d - SPAWNING.hpScaleStart;
+    const hpMult = 1 + over * SPAWNING.hpScaleRate + over * over * SPAWNING.hpScaleAccel;
     e.hp = Math.ceil(e.hp * hpMult);
     e.maxHp = e.hp;
   }
@@ -30,27 +32,19 @@ function bonusCount(difficulty) {
 }
 
 // Find an X position that doesn't overlap existing enemies or recently placed ones
-const MIN_SPACING = 40; // minimum pixels between enemy centers
+const MIN_SPACING = 58; // minimum distance between enemy centers
 
 function findClearX(world, minX, maxX, placed) {
-  const allX = [];
-  for (const e of world.enemies) {
-    if (e.alive && e.y < 30) allX.push(e.x + e.w / 2); // only check enemies near top
-  }
-  for (const px of placed) allX.push(px);
-
-  // Try up to 10 times to find a clear spot
+  const taken = [...placed];
+  for (const e of world.enemies) if (e.alive && e.y < 60) taken.push(e.x + e.w / 2);
+  let x = 0;
   for (let attempt = 0; attempt < 10; attempt++) {
-    const x = minX + Math.random() * (maxX - minX);
-    let clear = true;
-    for (const ex of allX) {
-      if (Math.abs(x - ex) < MIN_SPACING) { clear = false; break; }
-    }
-    if (clear) return x;
+    x = minX + Math.random() * (maxX - minX);
+    if (taken.every(t => Math.abs(x - t) >= MIN_SPACING)) break;
   }
-  // Fallback: just return a random position
-  return minX + Math.random() * (maxX - minX);
+  return x;
 }
+const randomAlt = (margin = 40) => margin + Math.random() * (WORLD_ALT - margin * 2);
 
 export function createWorld() {
   return {
@@ -70,11 +64,84 @@ export function createWorld() {
     lastBossLevel: 0,     // last difficulty level that spawned a boss
     bombEffect: null,
     screenFlash: 0,
+    hurtFlash: 0,         // red edge flash after taking a hit
+    shake: 0,             // screen shake requested this tick
+    muzzle: 0,            // muzzle light timer
     hitStop: 0,
     bombSlowMo: 0,
-    spawnPause: 0,
+    phase: 'build',       // build -> surge | boss -> rest -> build
+    phaseTimer: 0,
+    lastPeak: 0,          // last level that triggered a swarm or boss
+    offerReady: false,    // upgrade pick should open
+    mods: {},             // owned upgrades by id
+    combo: { count: 0, timer: 0, best: 0, pulse: 0, lost: 0, tierUp: 0 },
+    queue: [],            // delayed chain reactions
+    stats: { grazes: 0, perfects: 0, shortcuts: 0, missedGaps: 0 },
+    ground: 5,            // how fast the canyon goes by, per tick
+    shortcutAt: SHORTCUT.firstDelay + Math.random() * SHORTCUT.spread,
+    gap: null,            // hidden gap coming up in the canyon wall
+    tunnel: null,         // set while flying the shortcut
+    fade: 0,              // cut to black between canyon and tunnel
+    banner: null,         // { text, sub, color, timer }
+    deathCause: '',
+    notice: null,         // short message by the crosshair { text, color, timer }
+    graze: null,          // side the last near miss came from { x, alt, timer }
     worldObjects: createWorldObjects(),
   };
+}
+
+// ── Pacing ──
+// Pressure builds, peaks in a swarm or boss, then the player gets a real break
+// and an upgrade pick before the next climb.
+function startSurge(world) {
+  world.phase = 'surge';
+  world.phaseTimer = PACING.surgeWarn + PACING.surgeFrames;
+  world.banner = { text: 'SWARM INBOUND', sub: 'HOLD THE LINE', color: '#ff5560', timer: PACING.surgeWarn };
+  sfxBossWarning();
+  setMusicIntensity(2);
+}
+
+export function enterRest(world) {
+  world.phase = 'rest';
+  world.phaseTimer = 0;
+  world.offerTaken = false;
+  world.banner = { text: 'SECTOR CLEAR', sub: 'BREATHE', color: '#7dffc4', timer: 110 };
+  sfxRest();
+  setMusicIntensity(0);
+}
+
+// Called once the player has picked an upgrade
+export function finishOffer(world) {
+  world.offerReady = false;
+  world.offerTaken = true;
+  world.phaseTimer = 0;
+}
+
+function updateRest(world) {
+  world.phaseTimer++;
+  if (world.offerTaken) {
+    if (world.phaseTimer >= PACING.restAfter) {
+      world.phase = 'build';
+      world.spawnTimer = 0;
+      scheduleShortcut(world, SHORTCUT.firstDelay / 2);
+      setMusicIntensity(1);
+    }
+    return;
+  }
+  if (world.phaseTimer === 40) {
+    for (let i = -1; i <= 1; i++) world.powerups.push(createPowerUp(WORLD_W / 2 + i * 90, 60 - i * 70, WORLD_ALT / 2 + i * 40, 'fuel'));
+  }
+  const clear = world.enemies.length === 0 && !world.powerups.some(p => p.alive);
+  if ((clear && world.phaseTimer >= PACING.restMin) || world.phaseTimer >= PACING.restMax) world.offerReady = true;
+}
+
+// Speed of the landscape. Anything attached to the canyon moves at world.ground.
+export function updateGround(world, players) {
+  let target = 5.2 + Math.min(world.difficulty, 40) * 0.075;
+  if (world.tunnel) target = 9.5;
+  if (world.phase === 'rest') target -= 1.3;
+  if (players.some(p => p.alive && p.overdrive > 0)) target += 9;
+  world.ground += (target - world.ground) * 0.05;
 }
 
 export function spawnEnemies(world) {
@@ -83,6 +150,8 @@ export function spawnEnemies(world) {
   // Ramp difficulty
   world.difficulty = 1 + Math.floor(world.gameTimer / SPAWNING.difficultyRampFrames);
 
+  if (world.phase === 'rest') { updateRest(world); return; }
+
   // Hazard spawning: starts at difficulty 3, gets more frequent
   if (world.difficulty >= SPAWNING.hazardStartsAt) {
     world.hazardTimer--;
@@ -90,7 +159,7 @@ export function spawnEnemies(world) {
       const rate = Math.max(SPAWNING.hazardMinRate, SPAWNING.hazardBaseRate - world.difficulty * SPAWNING.hazardRateReduction);
       world.hazardTimer = rate + Math.random() * rate * 0.5;
       const x = 30 + Math.random() * (WORLD_W - 60);
-      world.hazards.push(createHazard(x, -40));
+      world.hazards.push(createHazard(x - 40, -40, randomAlt(60)));
     }
   }
 
@@ -100,9 +169,19 @@ export function spawnEnemies(world) {
   if (bossLevel >= bossEvery && bossLevel > world.lastBossLevel && !world.boss) {
     world.boss = createBoss(bossLevel);
     world.lastBossLevel = bossLevel;
+    world.lastPeak = Math.max(world.lastPeak, bossLevel);
+    world.phase = 'boss';
+    world.banner = { text: 'WARNING', sub: 'BOSS APPROACHING', color: '#ff44ff', timer: 110 };
     sfxBossWarning();
     setMusicIntensity(2);
     return; // Don't spawn regular enemies on boss spawn frame
+  }
+
+  // Swarm check: halfway between bosses
+  const peak = Math.floor(world.difficulty / PACING.peakEvery) * PACING.peakEvery;
+  if (world.phase === 'build' && peak > world.lastPeak && peak % bossEvery !== 0) {
+    world.lastPeak = peak;
+    startSurge(world);
   }
 
   // Fuel rocks: spawn periodically (more often at higher difficulty)
@@ -112,22 +191,28 @@ export function spawnEnemies(world) {
     const x = findClearX(world, 60, WORLD_W - 60, []);
     const e = createEnemy('fuelRock', x, -40);
     e.pattern = Math.random() > 0.5 ? 'straight' : 'zigzag';
-    e.patternData = { amp: 30, freq: 0.015, phase: Math.random() * Math.PI * 2, originX: x };
+    e.patternData = { amp: 40, ampAlt: 20, freq: 0.012, phase: Math.random() * Math.PI * 2 };
     world.enemies.push(e);
   }
 
-  // Don't spawn during boss fight or post-boss cooldown
+  // Don't spawn during boss fight
   if (world.boss) return;
-  if (world.spawnPause > 0) { world.spawnPause--; return; }
 
-  const spawnRate = Math.max(
+  let rateMult = 1;
+  if (world.phase === 'surge') {
+    if (--world.phaseTimer <= 0) { enterRest(world); return; }
+    if (world.phaseTimer > PACING.surgeFrames) return; // the quiet before it hits
+    rateMult = PACING.surgeRateMult;
+  }
+
+  const spawnRate = rateMult * Math.max(
     SPAWNING.minRate,
     SPAWNING.baseRate - world.difficulty * SPAWNING.rateReduction
   );
 
   world.spawnTimer--;
   if (world.spawnTimer > 0) return;
-  world.spawnTimer = spawnRate + Math.random() * 20;
+  world.spawnTimer = spawnRate + Math.random() * 20 * rateMult;
 
   // Decide what to spawn based on difficulty
   const roll = Math.random();
@@ -170,7 +255,7 @@ function spawnSmalls(world, maxCount) {
     placed.push(x);
     const e = scaleEnemy(createEnemy('small', x, -20 - i * 50), d);
     e.pattern = Math.random() > 0.5 ? 'straight' : 'zigzag';
-    e.patternData = { amp: 30 + Math.random() * 40, freq: 0.02 + Math.random() * 0.02, phase: Math.random() * Math.PI * 2 };
+    e.patternData = { amp: 30 + Math.random() * 45, ampAlt: 15 + Math.random() * 40, freq: 0.012 + Math.random() * 0.012, phase: Math.random() * Math.PI * 2 };
     world.enemies.push(e);
   }
 }
@@ -178,12 +263,14 @@ function spawnSmalls(world, maxCount) {
 function spawnSmallWave(world) {
   const d = world.difficulty;
   const count = 4 + Math.floor(Math.random() * 4) + bonusCount(d);
-  const baseX = 100 + Math.random() * (WORLD_W - 200);
+  // A flying V, leader in front, banking as one
+  const baseX = 150 + Math.random() * (WORLD_W - 300), baseAlt = randomAlt(80);
+  const swing = (Math.random() - 0.5) * 120, phase = Math.random() * Math.PI * 2;
   for (let i = 0; i < count; i++) {
-    const x = baseX + (i - count / 2) * 35;
-    const e = scaleEnemy(createEnemy('small', x, -20 - i * 40), d);
+    const wing = Math.ceil(i / 2), side = i % 2 ? 1 : -1;
+    const e = scaleEnemy(createEnemy('small', baseX + side * wing * 44, -20 - wing * 34, baseAlt + wing * 14), d);
     e.pattern = 'vformation';
-    e.patternData = { baseX: x, idx: i };
+    e.patternData = { swing, phase, originX: e.x };
     world.enemies.push(e);
   }
 }
@@ -193,7 +280,7 @@ function spawnMedium(world) {
   const x = 60 + Math.random() * (WORLD_W - 120);
   const e = scaleEnemy(createEnemy('medium', x, -40), d);
   e.pattern = Math.random() > 0.5 ? 'zigzag' : 'straight';
-  e.patternData = { amp: 50, freq: 0.015, phase: Math.random() * Math.PI * 2 };
+  e.patternData = { amp: 50, ampAlt: 30, freq: 0.015, phase: Math.random() * Math.PI * 2 };
   world.enemies.push(e);
 }
 
@@ -202,7 +289,7 @@ function spawnBig(world) {
   const x = 100 + Math.random() * (WORLD_W - 200);
   const e = scaleEnemy(createEnemy('big', x, -60), d);
   e.pattern = 'zigzag';
-  e.patternData = { amp: 80, freq: 0.01, phase: 0, originX: x };
+  e.patternData = { amp: 80, ampAlt: 35, freq: 0.01, phase: 0 };
   world.enemies.push(e);
 }
 
@@ -211,7 +298,7 @@ function spawnShielded(world) {
   const x = 60 + Math.random() * (WORLD_W - 120);
   const e = scaleEnemy(createEnemy('shielded', x, -40), d);
   e.pattern = Math.random() > 0.5 ? 'zigzag' : 'straight';
-  e.patternData = { amp: 40, freq: 0.018, phase: Math.random() * Math.PI * 2 };
+  e.patternData = { amp: 40, ampAlt: 40, freq: 0.018, phase: Math.random() * Math.PI * 2 };
   world.enemies.push(e);
 }
 
@@ -251,11 +338,10 @@ function spawnSideEntry(world) {
   const d = world.difficulty;
   const fromLeft = Math.random() > 0.5;
   const count = 2 + Math.floor(Math.random() * 3) + bonusCount(d);
-  const targetX = 80 + Math.random() * (WORLD_W - 160);
+  const targetX = 80 + Math.random() * (WORLD_W - 160), alt = randomAlt(70);
   for (let i = 0; i < count; i++) {
-    const x = fromLeft ? -30 - i * 20 : WORLD_W + 30 + i * 20;
-    const y = 20 + Math.random() * 60;
-    const e = scaleEnemy(createEnemy('small', x, y), d);
+    const x = fromLeft ? -160 - i * 46 : WORLD_W + 120 + i * 46;
+    const e = scaleEnemy(createEnemy('small', x, 120 + Math.random() * 60, alt + i * 12 - count * 6), d);
     e.pattern = fromLeft ? 'leftEntry' : 'rightEntry';
     e.patternData = { targetX: targetX, entered: false };
     world.enemies.push(e);

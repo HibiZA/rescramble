@@ -3,26 +3,31 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
-<title>Rescramble - ASCII Space Shooter</title>
-<meta name="description" content="A vertical space shooter rendered entirely in ASCII text. Inspired by Scramble (1981). Survive waves, manage fuel, unlock ships, fight bosses.">
+<title>Rescramble - 3D Space Shooter</title>
+<meta name="description" content="A 3D vertical space shooter in your browser. Inspired by Scramble (1981). Chain combos, manage fuel, stack upgrades, fight bosses.">
 <meta name="theme-color" content="#06061a">
-<meta property="og:title" content="Rescramble - ASCII Space Shooter">
-<meta property="og:description" content="A vertical space shooter rendered entirely in ASCII text. Inspired by Scramble (1981). Survive waves, manage fuel, unlock ships, fight bosses.">
+<meta property="og:title" content="Rescramble - 3D Space Shooter">
+<meta property="og:description" content="A 3D vertical space shooter in your browser. Inspired by Scramble (1981). Chain combos, manage fuel, stack upgrades, fight bosses.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://rescramble.app">
 <meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="Rescramble - ASCII Space Shooter">
-<meta name="twitter:description" content="A vertical space shooter rendered entirely in ASCII text. Inspired by Scramble (1981).">
+<meta name="twitter:title" content="Rescramble - 3D Space Shooter">
+<meta name="twitter:description" content="A 3D vertical space shooter in your browser. Inspired by Scramble (1981).">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{width:100%;height:100%;overflow:hidden;background:#000}
-canvas{display:block;width:100%;height:100%;touch-action:none;outline:none;-webkit-tap-highlight-color:transparent}
-@font-face{font-family:'VT323';font-style:normal;font-weight:400;font-display:swap;src:url(https://fonts.gstatic.com/s/vt323/v17/pxiKyp0ihIEF2isRFJXGdg.woff2) format('woff2')}
+canvas{position:fixed;inset:0;display:block;width:100%;height:100%;touch-action:none;outline:none;-webkit-tap-highlight-color:transparent}
+#nogl{position:fixed;inset:0;display:grid;place-content:center;padding:24px;text-align:center;font:20px Oxanium,sans-serif;color:#dfe8ff;background:#050b1a}
+#nogl[hidden]{display:none}
+@font-face{font-family:'Oxanium';font-style:normal;font-weight:200 800;font-display:swap;src:url(fonts/oxanium.woff2) format('woff2')}
 </style>
 </head>
 <body>
-<canvas id="c"></canvas>
+<canvas id="gl" aria-hidden="true"></canvas>
+<canvas id="c" aria-label="Rescramble game"></canvas>
+<p id="nogl" hidden>Rescramble needs WebGL. Turn on hardware acceleration in your browser settings, then reload.</p>
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/addons/":"./node_modules/three/examples/jsm/"}}</script>
 <script type="module" src="src/main.js"></script>
 <script async src="https://jam.pieter.com/2026/widget.js"></script>
 </body>

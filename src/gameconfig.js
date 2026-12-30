@@ -6,19 +6,21 @@
 
 // ── Player Base Stats ──
 export const PLAYER = {
-  baseSpeed: 4.5,           // pixels per tick
-  bulletSpeed: 8,            // pixels per tick
+  baseSpeed: 4.6,            // sideways and vertical speed, units per tick
+  steer: 0.24,               // how quickly the ship reaches that speed (0-1)
+  bulletSpeed: 11,           // units per tick
   fireRate: 8,               // frames between shots (lower = faster)
+  aimAssist: 30,             // shots bend toward a target this close to the crosshair
+  aimPull: 0.35,             // how hard they bend
   rocketFireRate: 24,        // frames between rocket shots (3x bullet rate)
-  rocketDamage: 3,           // damage per rocket hit
-  rocketAoeRadius: 60,       // explosion radius in pixels
+  rocketAoeRadius: 100,      // explosion radius
   rocketAoeInnerDmg: 3,      // damage at center of explosion
   rocketAoeMidDmg: 2,        // damage at mid range
   rocketAoeOuterDmg: 1,      // damage at edge
   startLives: 3,
-  hitboxW: 40,
-  hitboxH: 48,
-  moveZoneTop: 0.4,          // can move in bottom 60% of screen
+  hitboxW: 28,               // width, length and height of the part that can be hit
+  hitboxH: 30,
+  hitboxV: 18,
   invincFrames: 120,         // invincibility frames after being hit
   speedBoostAmount: 2,       // extra speed when speed-boosted
   speedBoostDuration: 600,   // frames
@@ -32,7 +34,7 @@ export const PLAYER = {
 export const SHIP_CONFIGS = [
   {
     name: 'SCOUT',
-    art: ['  ^  ', ' [#] ', '=| |='],
+    color: '#19f0d0',
     ability: '-20% fuel burn',
     unlock: 'Always available',
     unlockCheck: () => true,
@@ -42,7 +44,7 @@ export const SHIP_CONFIGS = [
   },
   {
     name: 'FALCON',
-    art: ['  ^  ', ' /#\\ ', '==|=='],
+    color: '#ffc23d',
     ability: '+50% speed, kill rush',
     unlock: 'Score 5000+',
     unlockCheck: (p) => p.highScore >= 5000,
@@ -53,7 +55,7 @@ export const SHIP_CONFIGS = [
   },
   {
     name: 'FORTRESS',
-    art: ['[===]', '|[#]|', '[===]'],
+    color: '#5aa2ff',
     ability: '+1 dmg, +2 shield, slow',
     unlock: 'Reach LV15',
     unlockCheck: (p) => p.maxDifficulty >= 15,
@@ -66,7 +68,7 @@ export const SHIP_CONFIGS = [
   },
   {
     name: 'STRIKER',
-    art: ['!!!', '[X]', '=V='],
+    color: '#ff5560',
     ability: 'Spread2+rapid, 2 lives',
     unlock: '500 total kills',
     unlockCheck: (p) => p.totalKills >= 500,
@@ -78,7 +80,7 @@ export const SHIP_CONFIGS = [
   },
   {
     name: 'PHANTOM',
-    art: ['~^~', '(#)', '~v~'],
+    color: '#b57bff',
     ability: 'Kills pause fuel drain',
     unlock: 'Reach LV25',
     unlockCheck: (p) => p.maxDifficulty >= 25,
@@ -90,48 +92,57 @@ export const SHIP_CONFIGS = [
 ];
 
 // ── Enemy Configs ──
+// hitboxW/V/H: width, height and length. holds: frames spent circling at mid range
+// before breaking off, for enemies that stay and fight.
 export const ENEMIES = {
   small: {
     hp: 1,
-    speed: 1.2,
+    speed: 2.0,
     score: 10,
     fires: true,
-    hitboxW: 30,
-    hitboxH: 16,
-    fireCooldownMin: 300,
-    fireCooldownMax: 600,
+    hitboxW: 46,
+    hitboxH: 30,
+    fireCooldownMin: 130,
+    fireCooldownMax: 380,
+    hitboxV: 36,
   },
   medium: {
     hp: 3,
-    speed: 0.8,
+    speed: 1.8,
     score: 25,
     fires: true,
-    hitboxW: 50,
-    hitboxH: 32,
+    hitboxW: 78,
+    hitboxH: 36,
     fireCooldownMin: 90,
     fireCooldownMax: 170,
+    hitboxV: 54,
+    holds: 360,
   },
   big: {
     hp: 6,
-    speed: 0.5,
+    speed: 1.4,
     score: 50,
     fires: true,
-    hitboxW: 70,
-    hitboxH: 48,
-    fireCooldownMin: 60,
-    fireCooldownMax: 140,
+    hitboxW: 112,
+    hitboxH: 50,
+    fireCooldownMin: 80,
+    fireCooldownMax: 150,
+    hitboxV: 78,
+    holds: 540,
   },
   shielded: {
     hp: 4,
-    speed: 0.6,
+    speed: 1.5,
     score: 40,
     fires: true,
     hasShield: true,
     shieldHP: 2,
-    hitboxW: 50,
-    hitboxH: 32,
+    hitboxW: 82,
+    hitboxH: 40,
     fireCooldownMin: 80,
     fireCooldownMax: 150,
+    hitboxV: 62,
+    holds: 420,
   },
   kamikaze: {
     hp: 1,
@@ -139,63 +150,77 @@ export const ENEMIES = {
     score: 15,
     fires: false,
     isKamikaze: true,
-    hitboxW: 30,
-    hitboxH: 16,
+    hitboxW: 42,
+    hitboxH: 34,
     fireCooldownMin: 0,
     fireCooldownMax: 0,
+    hitboxV: 42,
   },
   spawner: {
     hp: 8,
-    speed: 0.3,
+    speed: 1.2,
     score: 75,
     fires: false,
     isSpawner: true,
     spawnRate: 180,
-    hitboxW: 60,
-    hitboxH: 48,
+    hitboxW: 98,
+    hitboxH: 40,
     fireCooldownMin: 0,
     fireCooldownMax: 0,
+    hitboxV: 92,
+    holds: 720,
   },
   mine: {
     hp: 1,
-    speed: 0,
+    speed: 1.6,
     score: 5,
     fires: false,
     isStationary: true,
-    explosionRadius: 55,
-    hitboxW: 30,
-    hitboxH: 16,
+    explosionRadius: 112,       // proximity that lights the fuse,
+    fuse: 26,                  // frames of warning between trigger and blast,
+    blastDamage: 3,            // damage to other enemies caught in the blast
+    hitboxW: 48,
+    hitboxH: 44,
     fireCooldownMin: 0,
     fireCooldownMax: 0,
+    hitboxV: 48,
   },
   fuelRock: {
     hp: 3,
-    speed: 0.6,
+    speed: 1.5,
     score: 5,
     fires: false,
     isFuelRock: true,
-    hitboxW: 40,
-    hitboxH: 32,
+    hitboxW: 62,
+    hitboxH: 46,
     fireCooldownMin: 0,
     fireCooldownMax: 0,
+    hitboxV: 56,
   },
 };
 
 // ── Boss Config ──
+// Every attack is wind-up -> strike -> recover. The boss takes bonus damage
+// while recovering, so reading the wind-up pays off.
 export const BOSS = {
-  baseHp: 50,                // HP at difficulty 10 (was 20)
-  hpPerLevel: 10,            // extra HP per difficulty level (was 5)
-  speed: 0.8,                // faster patrol (was 0.6)
+  baseHp: 40,
+  hpPerLevel: 14,
+  hpPerLevelSq: 2,           // keeps pace with stacked upgrades: LV10 380, LV20 1120, LV30 2260
+  speed: 0.8,
   baseScore: 500,
   scorePerLevel: 30,
-  targetY: 50,
-  spreadCooldown: [50, 80],  // fires more often (was [80, 120])
-  spreadCount: 7,            // more bullets per spread (was 5)
-  spreadAngle: 1.0,          // tighter spread
-  aimedCooldown: [30, 55],   // fires aimed more often (was [50, 80])
-  aimedCount: 3,
+  targetY: 190,              // how far down the canyon it hovers
+  idleFrames: 22,
+  recoverFrames: 45,
+  recoverDamageMult: 2,
+  enrageBelow: 0.35,         // HP ratio where idle time halves
+  windup: { spread: 38, aimed: 46, ring: 54 },  // each attack has its own tell
+  aimLockFrames: 14,         // aim stops tracking this long before firing
+  wallShots: 9,              // spread: a line of shots, flat (fly over or under) then upright
+  hoopShots: 16,             // ring: a hoop to stay inside of
+  hoopRadius: 68,
   // Size thresholds
-  mediumAt: 20,
+  mediumAt: 20,              // unlocks the ring attack
   largeAt: 30,
 };
 
@@ -215,6 +240,7 @@ export const SPAWNING = {
   // Enemy HP scaling: enemies get tougher at higher levels
   hpScaleStart: 10,           // difficulty level where HP scaling begins
   hpScaleRate: 0.10,          // +10% HP per level above hpScaleStart
+  hpScaleAccel: 0.004,        // extra HP per level squared, so no build stays safe forever
   // Enemy speed scaling
   speedScaleStart: 15,
   speedScaleRate: 0.05,       // +5% speed per level above speedScaleStart
@@ -245,7 +271,12 @@ export const POWERUPS = {
 
 // ── Enemy Bullet ──
 export const ENEMY_BULLET = {
-  speed: 2.5,
+  speed: 3.6,
+  speedPerLevel: 0.04,       // faster shots later on, up to maxSpeed
+  maxSpeed: 5.4,
+  leadFrom: 8,               // from this level on, enemies aim ahead of your movement
+  aimError: 26,              // how far off target a normal shot may be
+  minRange: 190,             // enemies hold fire when closer than this
 };
 
 // ── Fuel ──
@@ -254,7 +285,7 @@ export const FUEL = {
   startFuel: 1000,
   burnRate: 0.5,              // base fuel consumed per tick (~33 seconds to empty)
   burnRateScaleStart: 8,      // difficulty level where burn rate starts increasing
-  burnRateScale: 0.02,        // extra burn per tick per difficulty level above scaleStart
+  burnRateScale: 0.03,        // extra burn per tick per difficulty level above scaleStart
   fuelPerKill: 5,             // fuel restored per enemy kill
   fuelPickupAmount: 80,       // fuel from pickup item
   // Reserved: adaptive algorithm in physics.js controls fuel pickup chance
@@ -264,10 +295,97 @@ export const FUEL = {
 
 // ── Hazard ──
 export const HAZARD = {
-  speedMin: 3,
-  speedMax: 5,
-  zigzagMin: 1,
-  zigzagMax: 3,
-  hitboxW: 60,
-  hitboxH: 32,
+  speedMin: 4,
+  speedMax: 6,
+  driftMin: 1,               // sideways and vertical drift
+  driftMax: 3,
+  size: 104,
+  depth: 24,
+};
+
+// ═══════════════════════════════════════════════════════
+// GAME FEEL SYSTEMS
+// ═══════════════════════════════════════════════════════
+
+// ── Combo meter ── hits hold the timer, kills refill it and raise the multiplier
+export const COMBO = {
+  window: 120,                    // frames until the combo dies (2s)
+  tiers: [0, 5, 15, 35, 70],      // kills needed for x1, x2, x3, x4, x5
+  hitHold: 0.5,                   // a non-lethal hit tops the timer up to this ratio
+};
+
+// ── Graze ── near misses pay fuel. The safe route always works, the brave one pays more
+export const GRAZE = {
+  margin: 30,                     // distance outside the hitbox that counts as a graze
+  fuel: 9,
+  score: 5,
+};
+
+// ── Barrel roll ── sloppy timing knocks shots away, perfect timing sends them back
+export const ROLL = {
+  frames: 26,
+  cooldown: 42,                   // frames before the next roll, waived after a perfect one
+  dash: 1.8,                      // sideways speed boost for the first half
+  guard: 12,                      // shots this close to a hit are knocked away
+  perfectFrames: 6,               // a shot arriving this soon after the press is perfect (100 ms)
+  perfectRadius: 66,              // everything this close goes back
+  reflectDamage: 8,
+  fuel: 40,
+  score: 40,
+};
+
+// ── Hidden shortcut ──
+export const SHORTCUT = {
+  firstDelay: 700,                // frames into a run or climb before one may appear
+  spread: 900,
+  quietFrames: 560,               // never this close to a swarm or boss
+  gapStart: -1150,                // how far down the canyon the gap comes into being
+  gapInset: 8,                    // how far outside the corridor it sits
+  reachX: 48, reachAlt: 46,       // how close you have to be to slip in
+  chimeAt: -420,
+  frames: 600,                    // length of the tunnel
+  clearFrames: 170,               // no slabs in the last stretch, only loot
+  slabEvery: 74,
+  slabStart: -760,
+  slabOverlap: 32,                // slabs reach this far past the middle, so sitting still never works
+  slabGrace: 8,                   // scraping an edge is forgiven
+  tunnelRadius: 118,              // how far from the middle you can fly
+  score: 300,
+};
+
+// ── Ability cost ── stored charges are free, after that abilities burn fuel
+export const ABILITY = {
+  fuelCost: 250,
+  fuelReserve: 50,                // refuse if it would leave less than this
+};
+
+// ── Overdrive ── rare power spike: hunter for 10 seconds
+export const OVERDRIVE = {
+  duration: 600,
+  warnFrames: 180,                // blink + beep for the last 3s
+  ramDamage: 12,
+  ramReach: 46,                   // extra reach when ramming
+  shotDamage: 2,                  // shots hit harder too
+  rush: 4,                        // everything ahead comes at you this much faster
+  dropChance: 0.06,               // share of power-up drops that become overdrive
+  pityDrops: 14,                  // guaranteed after this many ordinary drops
+  minDifficulty: 4,
+};
+
+// ── Telegraphs ──
+export const TELEGRAPH = {
+  enemyCharge: 34,                // frames an enemy glows before it shoots
+  hazardWarn: 48,                 // frames a lane is marked before a hazard enters
+};
+
+// ── Pacing ── build -> peak (swarm or boss) -> rest + upgrade pick
+export const PACING = {
+  peakEvery: 5,                   // levels between peaks; every other one is a boss
+  surgeWarn: 100,                 // quiet frames before a swarm hits
+  surgeFrames: 600,
+  surgeRateMult: 0.5,
+  restMin: 130,                   // frames before the upgrade pick may open
+  restMax: 420,                   // opens by now even if stragglers remain
+  restAfter: 130,                 // quiet frames after picking
+  restFuelMult: 0.25,             // fuel burn while resting
 };

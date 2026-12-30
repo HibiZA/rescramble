@@ -1,20 +1,23 @@
 # RESCRAMBLE
 
-A vertical space shooter rendered entirely in ASCII text on HTML5 Canvas, inspired by *Scramble* (1981) — the Konami arcade classic that had you weaving through caves, dodging missiles, and managing fuel. Rescramble takes that core loop — survive, shoot, don't run out of fuel — and reimagines it as a roguelike with ship progression, boss fights, and escalating chaos.
+A third-person low-poly space shooter in the browser, inspired by *Scramble* (1981), the Konami arcade classic that had you weaving through caves, dodging missiles and managing fuel. You fly a canyon at speed with the camera right behind your ship. Survive, shoot, don't run out of fuel, and build a ship that breaks the game.
 
-A game doesn't need fancy graphics to be satisfying. No 3D models, no sprite sheets, no asset pipeline. Just monospace characters on a black screen, a handful of colors, and tight mechanics. The satisfaction comes from the loop: dodge, shoot, collect, survive one more wave. That's what made the original Scramble work on 1981 hardware, and it's what makes this work now.
+Rendered with [three.js](https://threejs.org). Every ship, boss, tree and canyon wall is built in code, and every sound is synthesised: there are no model, texture or audio files.
 
 ## How to Play
 
-**Move:** `WASD` or `Arrow Keys`
-**Shoot:** `Space` or `Enter`
-**Ability:** `B` (ship-specific special)
-**Pause:** `Escape`
-**Help:** `H`
-**Mute:** `M`
-**Co-op:** `2` (from the menu)
+| | Mouse and keyboard | Touch |
+|---|---|---|
+| **Fly** | Move the mouse, or `WASD` / arrows | Left thumb |
+| **Fire** | Left click or `Space` | Right thumb |
+| **Ability** | Right click or `B` | `B` button |
+| **Barrel roll** | `Shift`, `Q` / `E` or middle click | `ROLL` button |
+| **Cockpit view** | `V` | |
+| **Pause / Help / Mute** | `Esc` / `H` / `M` | |
+| **Retry** | `R` after you die, or while paused | Retry button |
+| **Co-op** | `2` from the menu (`WASD`+`Space`, arrows+`Enter`, right `Shift` to roll) | |
 
-Touch controls are supported on mobile — left side of the screen for movement, right side to fire.
+Shots bend slightly toward whatever is under the crosshair. A pale ring around an incoming shot means it will just miss, a red one means move.
 
 ### The Rules
 
@@ -23,10 +26,30 @@ Touch controls are supported on mobile — left side of the screen for movement,
 - Fuel drains constantly and faster each level — if it hits zero, you're done
 - Powerups drop from kills: spread, rapid, rockets, shields, speed, ability charges
 - Spread and rapid fire level up with each pickup (up to LV3 and LV2)
-- A boss shows up every 10 difficulty levels
+- A swarm hits at levels 5, 15, 25... and a boss at 10, 20, 30...
+- After each one you get a breather and pick one of three upgrades
 - Hazards strip all your upgrades on contact
 - Your high score, max difficulty, and total kills persist between sessions
 - Online leaderboard tracks the top scores
+
+### Mechanics
+
+| Mechanic | How it works here |
+|----------|-------------------|
+| **Combo meter** | Kills raise a multiplier up to x5. Hits hold the 2s timer, losing a life ends it |
+| **Pick one of three** | 16 upgrades, offered after every swarm and boss |
+| **Synergy** | Upgrades have tags and react to each other: oil makes fire do triple damage, lightning ignites oil, burning kills explode bigger |
+| **One resource, two uses** | Abilities use a stored charge first, then burn 25% of the fuel that keeps you alive |
+| **Risk and reward** | Let a shot graze past you to gain fuel and keep your combo |
+| **Telegraphed danger** | Enemies glow before firing, hoops mark a saw's path, bosses show where each attack will land, then open their core for double damage |
+| **Perfect timing** | A barrel roll knocks shots away. Roll within 100 ms of impact and they fly back for heavy damage, with bonus fuel |
+| **Hidden shortcut** | Gold sparks and a chime on one side give away a gap in the canyon wall: a loot tunnel that comes out one level ahead |
+| **Power spike** | Overdrive: a rare star makes you invincible for 10s while enemies scatter and you ram them |
+| **Tension and release** | Build, peak, rest. Fuel burns slower while you rest |
+| **So close** | The game over screen shows where you died, your best, and the next goal |
+| **Instant retry** | `R` puts you back in the game right away |
+
+The simulation is a corridor with three axes: `x` across, `alt` up, `y` distance ahead. All tuning values are in `src/gameconfig.js`. Upgrades are defined in `src/upgrades.js`.
 
 ## Ships
 
@@ -47,7 +70,7 @@ npm install
 npm run dev
 ```
 
-Opens a local dev server. The game runs in the browser.
+Opens a local dev server. The game runs in the browser. Add `?fps` to the URL to show the frame rate.
 
 ## Building for Production
 
@@ -73,8 +96,10 @@ The backend stores scores in a persistent Docker volume. Nginx proxies `/api/` t
 ## Tech
 
 - Vanilla JavaScript (ES6 modules)
-- HTML5 Canvas (2D context, monospace text grid rendering)
-- Web Audio API (procedural sound — no audio files)
+- three.js: instanced procedural models, GPU-displaced low-poly terrain, bloom (`src/gfx/`)
+- 2D canvas overlay for the crosshair, instruments and menus (`src/ui.js`)
+- Oxanium font, bundled under the SIL Open Font License
+- Web Audio API: synthesised sound effects and an adaptive score (`src/audio.js`, `src/audio/`)
 - Node.js + Express + better-sqlite3 (leaderboard API)
 - localStorage for local progression
 - esbuild for bundling

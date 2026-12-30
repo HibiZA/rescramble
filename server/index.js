@@ -166,7 +166,8 @@ app.post('/api/scores', checkOrigin, rateLimit, (req, res) => {
 
   // Consistency check
   if (cleanLevel > 1 && cleanKills > 0) {
-    const maxPlausibleKills = cleanLevel * 100;
+    // Chain-reaction builds reach about 160 kills per level in long runs
+    const maxPlausibleKills = cleanLevel * 250;
     if (cleanKills > maxPlausibleKills) {
       return res.status(400).json({ error: 'Invalid score data' });
     }

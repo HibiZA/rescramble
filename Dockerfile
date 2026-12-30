@@ -1,8 +1,8 @@
 # Stage 1: Build (bundle + minify JS)
 FROM node:20-alpine AS build
 WORKDIR /app
-COPY package.json ./
-RUN npm install
+COPY package.json package-lock.json ./
+RUN npm ci
 COPY src/ ./src/
 RUN npx esbuild src/main.js --bundle --minify --outfile=dist/game.js --format=esm
 
@@ -12,10 +12,11 @@ FROM nginx:alpine
 RUN rm /etc/nginx/conf.d/default.conf
 COPY nginx.conf /etc/nginx/conf.d/rescramble.conf
 
-# Copy production HTML + bundled JS + favicon
+# Copy production HTML + bundled JS + favicon + font
 COPY index.prod.html /usr/share/nginx/html/index.html
 COPY --from=build /app/dist/game.js /usr/share/nginx/html/game.js
 COPY favicon.svg /usr/share/nginx/html/favicon.svg
+COPY fonts/ /usr/share/nginx/html/fonts/
 
 # Pre-create temp directories
 RUN mkdir -p /var/cache/nginx/client_temp \

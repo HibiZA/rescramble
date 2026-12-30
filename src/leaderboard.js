@@ -1,5 +1,7 @@
 // ── Leaderboard API client ──
 
+const MAX_SCORE = 999_999; // server rejects anything higher
+
 let cachedScores = null;
 let lastFetch = 0;
 let sessionToken = null;
@@ -16,12 +18,13 @@ export async function requestToken() {
 }
 
 export async function submitScore(name, score, level, kills, ship) {
+  if (!sessionToken) await requestToken();
   if (!sessionToken) return null;
   try {
     const res = await fetch('/api/scores', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, score, level, kills, ship, token: sessionToken }),
+      body: JSON.stringify({ name, score: Math.min(score, MAX_SCORE), level, kills, ship, token: sessionToken }),
     });
     // Token is consumed regardless of outcome
     sessionToken = null;

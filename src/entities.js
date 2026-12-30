@@ -1,12 +1,10 @@
-import { SHIP_CONFIGS, ENEMIES as ENEMY_CFG, BOSS as BOSS_CFG, PLAYER, HAZARD, FUEL, POWERUPS } from './gameconfig.js';
-
-// ── Ship ASCII art ──
-export const SHIP2_ART = ['  ^  ', ' [*] ', '=| |='];
+import { WORLD_ALT, WORLD_W, PLAYER_Y } from './constants.js';
+import { SHIP_CONFIGS, ENEMIES as ENEMY_CFG, BOSS as BOSS_CFG, PLAYER, HAZARD, FUEL, POWERUPS, TELEGRAPH } from './gameconfig.js';
 
 // ── Ship definitions (driven by gameconfig.js) ──
 export const SHIPS = SHIP_CONFIGS.map(cfg => ({
   name: cfg.name,
-  art: cfg.art,
+  color: cfg.color,
   ability: cfg.ability,
   unlock: cfg.unlock,
   unlockCheck: cfg.unlockCheck,
@@ -25,54 +23,16 @@ export const SHIPS = SHIP_CONFIGS.map(cfg => ({
   bombDesc: cfg.bombDesc || '',
 }));
 
-// ── Enemy art ──
-export const ENEMY_SMALL_ART = ['\\v/', ' | '];
-export const ENEMY_SMALL_ALT = ['\\v/', ' ! '];
-
-export const ENEMY_MED_ART = ['={O}=', ' /!\\ '];
-export const ENEMY_MED_ALT = ['={O}=', ' \\!/ '];
-
-export const ENEMY_BIG_ART = ['([===])', ' \\!!!/ ', '  vvv  '];
-export const ENEMY_BIG_ALT = ['([===])', ' /!!!\\ ', '  vvv  '];
-
-// ── New enemy art ──
-export const ENEMY_SHIELDED_ART = ['={=}=', '[||]'];
-export const ENEMY_SHIELDED_ALT = ['={=}=', '[  ]'];
-
-export const ENEMY_KAMIKAZE_ART = ['\\!/'];
-export const ENEMY_KAMIKAZE_ALT = ['/!\\'];
-
-export const ENEMY_SPAWNER_ART = ['{===}', '|ooo|', '{===}'];
-export const ENEMY_SPAWNER_ALT = ['{===}', '|o o|', '{===}'];
-
-export const ENEMY_MINE_ART = ['(*)'];
-export const ENEMY_MINE_ALT = ['(+)'];
-
-// ── Boss art variants ──
-const BOSS_ART_SMALL = ['/[=====]\\', '|{ >O< }|', '\\[=====]/'];
-const BOSS_ART_MEDIUM = [' /[=======]\\ ', '<|{ >>O<< }|>', ' |{ /|||\\  }| ', ' \\[=======]/ '];
-const BOSS_ART_LARGE = ['  /[=========]\\  ', ' <|{  >>O<<  }|> ', ' <|{ /|||||\\ }|> ', '  |{  |||||  }|  ', '  \\[=========]/  '];
-
-// ── Fuel rock art ──
-export const FUEL_ROCK_ART = [' /#\\', '|+F+|', ' \\#/'];
-export const FUEL_ROCK_ALT = [' /#\\', '|*F*|', ' \\#/'];
-
-// ── Hazard art ──
-export const HAZARD_ART = ['><><><', '<><><>'];
-
-// ── Power-up art ──
-export const POWERUP_ART = {
-  spread: ['<3>'], speed: ['<S>'], shield: ['<O>'], rocket: ['<R>'], rapid: ['<F>'], bomb: ['<B>'], fuel: ['+F+'],
-};
-
 // ── Player factory (reads from gameconfig via SHIPS) ──
-export function createPlayer(id, x, y, shipType) {
+export function createPlayer(id, x, alt, shipType) {
   shipType = shipType != null ? shipType : 0;
   const ship = SHIPS[shipType] || SHIPS[0];
   return {
-    id, x, y,
-    w: PLAYER.hitboxW,
-    h: PLAYER.hitboxH,
+    id, x, y: PLAYER_Y, alt,
+    w: PLAYER.hitboxW, h: PLAYER.hitboxH, vh: PLAYER.hitboxV / 2,
+    vx: 0, valt: 0,
+    lock: null,            // enemy under the crosshair
+    gunSide: 1,            // guns alternate left and right
     alive: true,
     score: 0,
     lives: ship.startLives,
@@ -95,15 +55,22 @@ export function createPlayer(id, x, y, shipType) {
     bombs: 1,
     fuel: FUEL.startFuel,
     maxFuel: FUEL.maxFuel,
+    overdrive: 0,          // frames of overdrive left
+    shieldHit: 0,          // visual timer
+    droneAngle: 0,
+    rollTimer: 0, rollDir: 1, rollCooldown: 0, rollPerfect: false,
   };
 }
 
 // ── Enemy factory (reads from gameconfig) ──
-export function createEnemy(type, x, y) {
+// Every type gets every field, so all enemies share one object layout. The bullet
+// checks run for each bullet and enemy pair and are several times slower without that.
+export function createEnemy(type, x, y, alt = 40 + Math.random() * (WORLD_ALT - 80)) {
   const d = ENEMY_CFG[type] || ENEMY_CFG.small;
-  const enemy = {
+  return {
     type: 'enemy', enemyType: type,
-    x, y, w: d.hitboxW, h: d.hitboxH,
+    x, y, alt, w: d.hitboxW, h: d.hitboxH, vh: d.hitboxV / 2,
+    vx: 0, valt: 0,
     hp: d.hp, maxHp: d.hp,
     speed: d.speed,
     score: d.score,
@@ -113,57 +80,44 @@ export function createEnemy(type, x, y) {
     animTimer: Math.random() * 10,
     pattern: 'straight',
     patternData: {},
+    // Fighters stop at mid range for a while instead of flying straight past
+    holdY: d.holds ? 150 + Math.random() * 150 : 0, holdTimer: d.holds || 0,
+    passed: false,         // already flew by the cockpit
+    flash: 0,              // visual hit flash
+    charge: 0,             // 0-1 wind-up before a shot
+    burn: 0, oil: 0, shocked: 0, // status timers
+    fleeing: false,        // running from a player in overdrive
+
+    // Only used by some types
+    hasShield: !!d.hasShield, shieldHP: d.shieldHP || 0, shieldHit: 0,
+    isKamikaze: !!d.isKamikaze, kamikazeSpeed: 0.5, heading: 0, // starts slow, accelerates
+    isSpawner: !!d.isSpawner, spawnRate: d.spawnRate || 0, spawnTimer: d.spawnRate || 0,
+    isStationary: !!d.isStationary, explosionRadius: d.explosionRadius || 0, fuse: 0,
+    isFuelRock: !!d.isFuelRock,
   };
-
-  // New enemy type properties
-  if (d.hasShield) {
-    enemy.hasShield = true;
-    enemy.shieldHP = d.shieldHP;
-  }
-  if (d.isKamikaze) {
-    enemy.isKamikaze = true;
-    enemy.kamikazeSpeed = 0.5; // starts slow, accelerates
-  }
-  if (d.isSpawner) {
-    enemy.isSpawner = true;
-    enemy.spawnRate = d.spawnRate;
-    enemy.spawnTimer = d.spawnRate;
-  }
-  if (d.isStationary) {
-    enemy.isStationary = true;
-    enemy.explosionRadius = d.explosionRadius;
-  }
-  if (d.isFuelRock) {
-    enemy.isFuelRock = true;
-  }
-
-  return enemy;
 }
 
 // ── Boss factory (reads from gameconfig) ──
 export function createBoss(difficulty) {
-  const hp = BOSS_CFG.baseHp + difficulty * BOSS_CFG.hpPerLevel;
-  let art, w, h;
-  if (difficulty >= BOSS_CFG.largeAt) {
-    art = BOSS_ART_LARGE; w = 170; h = 80;
-  } else if (difficulty >= BOSS_CFG.mediumAt) {
-    art = BOSS_ART_MEDIUM; w = 140; h = 64;
-  } else {
-    art = BOSS_ART_SMALL; w = 110; h = 48;
-  }
+  const hp = BOSS_CFG.baseHp + difficulty * BOSS_CFG.hpPerLevel + difficulty * difficulty * BOSS_CFG.hpPerLevelSq;
+  const tier = difficulty >= BOSS_CFG.largeAt ? 3 : difficulty >= BOSS_CFG.mediumAt ? 2 : 1;
+  const w = [0, 230, 290, 350][tier], h = 60;
   return {
-    type: 'boss',
-    x: 240 - w / 2, y: -h - 10,
-    w, h,
+    type: 'boss', tier,
+    x: WORLD_W / 2 - w / 2, y: -h - 60, alt: WORLD_ALT / 2,
+    w, h, vh: w * 0.25,
     hp, maxHp: hp,
     speed: BOSS_CFG.speed,
     score: BOSS_CFG.baseScore + difficulty * BOSS_CFG.scorePerLevel,
     alive: true,
-    fireCooldown: 60,
-    spreadCooldown: 0,
-    aimedCooldown: 0,
     animTimer: 0,
-    art,
+    phase: 'idle',         // idle -> windup -> strike -> recover
+    phaseTimer: 40,
+    phaseLength: 40,
+    attack: 'spread',
+    attackNum: 0,
+    aimX: WORLD_W / 2, aimAlt: WORLD_ALT / 2, // where the attack will land
+    flash: 0, burn: 0, oil: 0, shocked: 0,
     moveDir: 1,
     targetY: BOSS_CFG.targetY,
     entered: false,
@@ -171,32 +125,38 @@ export function createBoss(difficulty) {
 }
 
 // ── Bullet factory ──
-export function createBullet(x, y, vx, vy, owner, damage, isRocket) {
+export function createBullet(x, y, alt, vx, vy, valt, owner, damage, isRocket) {
   return {
-    x, y, vx: vx || 0, vy,
+    x, y, alt, vx, vy, valt,
+    side: 0, age: 0,       // which gun fired it, for drawing
+    target: null,          // enemy it bends toward
     owner,
     alive: true,
     damage: damage || 1,
     isRocket: isRocket || false,
+    pierce: 0,             // enemies it can still pass through
+    last: null,            // enemy it just passed through
+    grazed: false,
   };
 }
 
 // ── Hazard factory (reads from gameconfig) ──
-export function createHazard(x, y) {
+export function createHazard(x, y, alt) {
+  const drift = () => (Math.random() > 0.5 ? 1 : -1) * (HAZARD.driftMin + Math.random() * (HAZARD.driftMax - HAZARD.driftMin));
   return {
     type: 'hazard',
-    x, y,
-    w: HAZARD.hitboxW,
-    h: HAZARD.hitboxH,
+    x, y, alt,
+    w: HAZARD.size, h: HAZARD.depth, vh: HAZARD.size / 2,
     speed: HAZARD.speedMin + Math.random() * (HAZARD.speedMax - HAZARD.speedMin),
+    vx: drift(), valt: drift() * 0.6,
     alive: true,
-    vx: (Math.random() > 0.5 ? 1 : -1) * (HAZARD.zigzagMin + Math.random() * (HAZARD.zigzagMax - HAZARD.zigzagMin)),
     animTimer: Math.random() * 10,
+    warn: TELEGRAPH.hazardWarn, // path is marked while this counts down
   };
 }
 
 // ── Power-up factory ──
-export function createPowerUp(x, y, kind) {
+export function createPowerUp(x, y, alt, kind) {
   const kinds = ['spread', 'speed', 'shield', 'rocket', 'rapid'];
   if (!kind) {
     // Chance to be a bomb (from config)
@@ -207,7 +167,7 @@ export function createPowerUp(x, y, kind) {
     }
   }
   return {
-    x, y, w: 30, h: 16,
+    x, y, alt, w: 60, h: 40, vh: 30, // generous: you fly through it
     kind, alive: true,
     bobTime: Math.random() * 10,
   };

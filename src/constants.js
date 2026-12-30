@@ -1,9 +1,16 @@
 // ── Core Constants (non-balance) ──
 // Game balance values are in gameconfig.js
 
-// World (fixed size)
+// Flight corridor. x runs left to right, alt is height above the canyon floor and
+// y is distance: enemies enter at y = 0 and fly toward the player at PLAYER_Y.
 export const WORLD_W = 480;
-export const WORLD_H = 640;
+export const WORLD_ALT = 260;
+export const PLAYER_Y = 560;
+export const BACK_Y = PLAYER_Y + 80; // behind the cockpit, things are gone
+
+// HUD layout box, scaled to fit the screen
+export const HUD_W = 480;
+export const HUD_H = 640;
 
 // Colors
 export const C = {

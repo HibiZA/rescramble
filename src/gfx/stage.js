@@ -27,6 +27,10 @@ const FinishShader = {
       col *= 1.0 - edge * 0.3;
       col += vec3(1.0, 0.08, 0.16) * edge * (uHurt * 0.9 + uDanger);
       col += vec3(1.0, 0.72, 0.15) * edge * uGold;
+      // Grade: a little more contrast and color
+      float grey = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(grey), col, 1.04);
+      col = mix(col, col * col * (3.0 - 2.0 * col), 0.42);
       col += uFlash * vec3(0.9, 0.95, 1.0);
       col *= 1.0 - uDim;
       col += (fract(sin(dot(vUv + fract(uTime), vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.01;
@@ -68,13 +72,12 @@ export class Stage {
   constructor(canvas) {
     // Only a full-screen quad ever reaches the canvas itself, so it needs no depth buffer
     const renderer = new THREE.WebGLRenderer({ canvas, depth: false, powerPreference: 'high-performance' });
-    renderer.toneMapping = THREE.NeutralToneMapping; // keeps the palette's colors honest
-    renderer.toneMappingExposure = 1.0;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
     this.renderer = renderer;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#050b1a');
-    this.scene.environment = this.buildEnvironment();
     this.camera = new THREE.PerspectiveCamera(FOV, 1, 1, 9000);
     this.view = new THREE.Frustum(); // what the camera sees this frame, for culling
     this.scene.add(this.camera);
@@ -85,10 +88,10 @@ export class Stage {
 
     // Sun ahead and to the left, sky from above, and a fill from behind the player
     // so the side of an enemy that faces you is never black
-    this.sun = new THREE.DirectionalLight('#ffffff', 2.4);
-    this.fill = new THREE.DirectionalLight('#ffffff', 1.9);
+    this.sun = new THREE.DirectionalLight('#ffffff', 3);
+    this.fill = new THREE.DirectionalLight('#ffffff', 0.9);
     this.fill.position.set(0.35, 0.5, 1);
-    this.sky = new THREE.HemisphereLight('#ffffff', '#444444', 1.3);
+    this.sky = new THREE.HemisphereLight('#ffffff', '#444444', 0.55);
     this.scene.add(this.sun, this.fill, this.sky);
     this.scene.fog = new THREE.Fog('#ffffff', 900, 4400);
     this.flashLight = new THREE.PointLight('#ffffff', 0, 0, 1);
@@ -97,7 +100,7 @@ export class Stage {
     // Scene (4x MSAA) -> bloom -> tone mapping -> finish. Only the scene has edges to smooth.
     this.sceneTarget = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4, resolveDepthBuffer: false });
     this.gradedTarget = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
-    this.bloom = new BloomTexture(new THREE.Vector2(4, 4), 0.3, 0.4, 1.0);
+    this.bloom = new BloomTexture(new THREE.Vector2(4, 4), 0.24, 0.45, 1.25);
     this.output = new OutputPass();
     this.output.uniforms.tBloom = { value: this.bloom.texture };
     this.output.material.fragmentShader = this.output.material.fragmentShader
@@ -117,23 +120,21 @@ export class Stage {
     window.addEventListener('resize', () => this.resize());
   }
 
-  // A few bright panels in a dark room, so metal has something to reflect
-  buildEnvironment() {
+  // What metal reflects: the sky and ground of a landscape, plus two soft strips of
+  // light behind the camera that draw highlights along the hulls
+  buildEnvironment(sky, ground) {
     const room = new THREE.Scene();
-    room.background = new THREE.Color('#0a0e18');
-    const panel = (color, power, w, h, x, y, z) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(power), side: THREE.DoubleSide }));
-      m.position.set(x, y, z);
-      m.lookAt(0, 0, 0);
-      room.add(m);
-    };
-    panel('#dfeaff', 9, 6, 3, -4, 5, 7);
-    panel('#5fb4ff', 6, 3, 8, 9, 0, 3);
-    panel('#ff6ad5', 4, 3, 7, -9, -2, 2);
-    panel('#ffd9a0', 5, 8, 1.5, 1, -8, 4);
+    room.add(sky);
+    const floor = new THREE.Mesh(new THREE.SphereGeometry(60, 24, 12, 0, Math.PI * 2, Math.PI * 0.53, Math.PI * 0.47), new THREE.MeshBasicMaterial({ color: ground, side: THREE.BackSide }));
+    room.add(floor);
+    for (const [x, y, z, w, h, power] of [[-26, 30, 34, 34, 5, 5], [34, 14, 30, 5, 26, 2.6]]) {
+      const strip = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 1, 1).multiplyScalar(power), side: THREE.DoubleSide }));
+      strip.position.set(x, y, z);
+      strip.lookAt(0, 0, 0);
+      room.add(strip);
+    }
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const texture = pmrem.fromScene(room, 0.03).texture;
+    const texture = pmrem.fromScene(room, 0.012, 0.1, 200).texture;
     pmrem.dispose();
     return texture;
   }

@@ -1,6 +1,6 @@
 # RESCRAMBLE
 
-A third-person low-poly space shooter in the browser, inspired by *Scramble* (1981), the Konami arcade classic that had you weaving through caves, dodging missiles and managing fuel. You fly a canyon at speed with the camera right behind your ship. Survive, shoot, don't run out of fuel, and build a ship that breaks the game.
+A third-person 3D space shooter in the browser, inspired by *Scramble* (1981), the Konami arcade classic that had you weaving through caves, dodging missiles and managing fuel. You fly a canyon at speed with the camera right behind your ship. Survive, shoot, don't run out of fuel, and build a ship that breaks the game.
 
 Rendered with [three.js](https://threejs.org). Every ship, boss, tree and canyon wall is built in code, and every sound is synthesised: there are no model, texture or audio files.
 
@@ -96,7 +96,7 @@ The backend stores scores in a persistent Docker volume. Nginx proxies `/api/` t
 ## Tech
 
 - Vanilla JavaScript (ES6 modules)
-- three.js: instanced procedural models, GPU-displaced low-poly terrain, bloom (`src/gfx/`)
+- three.js: instanced procedural models, GPU-displaced terrain with marched sun shadows, per-pixel rock and hull detail, bloom (`src/gfx/`)
 - 2D canvas overlay for the crosshair, instruments and menus (`src/ui.js`)
 - Oxanium font, bundled under the SIL Open Font License
 - Web Audio API: synthesised sound effects and an adaptive score (`src/audio.js`, `src/audio/`)

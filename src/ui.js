@@ -23,9 +23,11 @@ function text(str, x, y, size, color, { align = 'left', alpha = 1, glow = 0 } = 
   ctx.textAlign = align;
   ctx.textBaseline = 'middle';
   ctx.globalAlpha = Math.min(1, alpha);
-  ctx.shadowColor = glow ? color : 'rgba(6,8,22,0.85)';
-  ctx.shadowBlur = glow || 5;
+  ctx.shadowColor = 'rgba(4,6,16,0.95)';
+  ctx.shadowBlur = 7;
   ctx.fillStyle = color;
+  ctx.fillText(str, x, y); // a dark halo first keeps text readable over snow and sky
+  if (glow) { ctx.shadowColor = color; ctx.shadowBlur = glow; }
   ctx.fillText(str, x, y);
   ctx.shadowBlur = 0;
   ctx.globalAlpha = 1;

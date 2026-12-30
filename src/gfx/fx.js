@@ -5,8 +5,9 @@
 
 import * as THREE from 'three';
 import { inView } from './instances.js';
+import { detailTexture } from './detail.js';
 
-export const FX = { GLOW: 0, DARK: 1, RING: 2, BEAM: 3, HEX: 4, RETICLE: 5, SHIELD: 6, FLAME: 7, PORTAL: 8 };
+export const FX = { GLOW: 0, DARK: 1, RING: 2, BEAM: 3, HEX: 4, RETICLE: 5, SHIELD: 6, FLAME: 7, PORTAL: 8, FIRE: 9, SMOKE: 10 };
 const MAX = 6000;
 
 const vertexShader = /* glsl */`
@@ -37,7 +38,7 @@ const vertexShader = /* glsl */`
   }`;
 
 const fragmentShader = /* glsl */`
-  uniform float uTime;
+  uniform float uTime; uniform sampler2D uDetail;
   varying vec2 vUv; varying vec3 vColor; varying vec4 vData; varying vec2 vSize;
   float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
   float noise(vec2 p) {
@@ -85,6 +86,23 @@ const fragmentShader = /* glsl */`
       float w = (1.0 - t) * 0.75 + 0.06;
       a = smoothstep(w, 0.0, abs(vUv.x) + n * t * 0.45) * smoothstep(1.0, 0.25, t + n * 0.25);
       col = mix(vColor, vec3(1.3), smoothstep(0.5, 0.0, t) * smoothstep(w * 0.8, 0.0, abs(vUv.x)));
+    } else if (type == 9) {                // fireball: boils outward, cools, breaks apart
+      vec2 q = vUv * (0.5 - age * 0.16) + seed;
+      vec4 n = texture2D(uDetail, q), m = texture2D(uDetail, q * 2.1 + vec2(0.0, -age * 0.35));
+      float body = n.b * 0.62 + m.b * 0.38, shape = 1.0 - smoothstep(0.18, 0.98, r + (0.5 - body) * 1.1);
+      float heat = shape * (1.55 - age * 1.35) + (body - 0.5) * 0.9 - age * 0.55;
+      a = smoothstep(0.0, 0.32, shape) * smoothstep(-0.02, 0.22, heat);
+      col = mix(vec3(0.55, 0.06, 0.01), vec3(1.6, 0.5, 0.09), smoothstep(0.05, 0.45, heat));
+      col = mix(col, vec3(2.4, 1.7, 0.85), smoothstep(0.45, 1.05, heat));
+      col = mix(col, col * vColor * 1.6, 0.25);
+      cover = a * 0.8;
+    } else if (type == 10) {               // smoke, lit from above
+      vec2 q = vUv * (0.42 - age * 0.1) + seed;
+      vec4 n = texture2D(uDetail, q), m = texture2D(uDetail, q * 2.3 - vec2(0.0, age * 0.2));
+      float body = n.b * 0.6 + m.b * 0.4, shape = 1.0 - smoothstep(0.1, 0.96, r + (0.52 - body) * 1.25);
+      a = smoothstep(0.02, 0.5, shape) * smoothstep(1.0, 0.45, age) * smoothstep(0.0, 0.18, age);
+      col = vColor * (0.55 + 0.7 * smoothstep(-0.8, 0.9, vUv.y + (n.g - 0.5) * 2.2)) * (0.5 + body);
+      cover = a;
     } else {                               // spawner portal
       float ang = atan(vUv.y, vUv.x);
       float n = fbm(vec2(ang * 1.4 + r * 5.0 - uTime * 1.5, r * 3.0 + uTime * 0.7));
@@ -114,7 +132,7 @@ export class EffectLayer {
     this.color = attr('iColor', 3);
     this.data = attr('iData', 4);
     this.geometry = g;
-    this.uniforms = { uTime: { value: 0 } };
+    this.uniforms = { uTime: { value: 0 }, uDetail: { value: detailTexture() } };
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
       vertexShader, fragmentShader, uniforms: this.uniforms,
       side: THREE.DoubleSide, // segments can wind either way depending on where they point

@@ -8,7 +8,8 @@
 
 import * as THREE from 'three';
 import { Stage } from './stage.js';
-import { Terrain, SUN, MAX_LIGHTS } from './terrain.js';
+import { Terrain, BIOMES, SUN, MAX_LIGHTS } from './terrain.js';
+import { createSky, createEnvironment } from './sky.js';
 import { Tunnel } from './tunnel.js';
 import { ModelSet, Pool, rgb } from './instances.js';
 import { cockpitGeometry, gunGeometry, MODELS } from './models.js';
@@ -31,7 +32,7 @@ const mixv = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t,
 
 const FIRE = rgb('#ff7a2a'), VOLT = rgb('#6fc8ff'), GOLD = rgb('#ffc53d'), WHITE = rgb('#ffffff');
 const DANGER = rgb('#ff2450'), OIL = rgb('#5a3f1c'), SHIELD = rgb('#4f8dff'), ORANGE = rgb('#ff8a1f');
-const POWER = rgb(C.powerup), FLAME = rgb('#5ab4ff'), SMOKE = rgb('#4a4552'), OPEN = rgb('#ffe14d'), LOCK = rgb('#3df6ff');
+const POWER = rgb(C.powerup), FLAME = rgb('#5ab4ff'), SMOKE = rgb('#5b5654'), OPEN = rgb('#ffe14d'), LOCK = rgb('#3df6ff');
 
 // Engine positions per ship, already in scene axes: [x, z, size]
 const ENGINES = [[4.6, 22, 1], [5.4, 20, 1.15], [7, 24, 1.35], [9.5, 18, 1.1], [5, 14, 0.95]];
@@ -49,7 +50,9 @@ export class GameScene {
     this.fx = new EffectLayer(scene, view);
     this.menuModels = new ModelSet(overlay, { names: MENU_MODELS });
     this.menuFx = new EffectLayer(overlay);
-    this.addSky(scene);
+    this.sky = createSky(this.terrain.palette);
+    scene.add(this.sky);
+    this.environments = [createEnvironment(this.stage, 0)]; // the others follow while the menu shows
     this.stage.onResize = () => this.buildCockpit();
     this.buildCockpit();
 
@@ -58,46 +61,11 @@ export class GameScene {
     this.menuTime = 0;
     this.lights = [];
     this.props = new Map(); // scenery by slot along the canyon
-    this.clouds = Array.from({ length: 13 }, (_, i) => ({
-      x: (Math.random() - 0.5) * 5200, y: 760 + Math.random() * 700, s: -i * 380 - Math.random() * 200, scale: 1.3 + Math.random() * 2.2, ry: Math.random() * 6,
-    }));
     this.dust = Array.from({ length: 70 }, () => ({ x: (Math.random() - 0.5) * 900, y: Math.random() * 420 - 40, z: -Math.random() * 1500 }));
     this.look = new WeakMap(); // smoothed banking per entity
   }
 
-  addSky(scene) {
-    const { palette } = this.terrain;
-    this.sky = new THREE.Mesh(new THREE.SphereGeometry(8000, 32, 20), new THREE.ShaderMaterial({
-      side: THREE.BackSide, depthWrite: false,
-      uniforms: { uTop: { value: palette.skyTop }, uLow: { value: palette.skyLow }, uSun: { value: palette.sun }, uDir: { value: SUN } },
-      vertexShader: 'varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `uniform vec3 uTop, uLow, uSun, uDir; varying vec3 vDir;
-        void main() {
-          vec3 d = normalize(vDir);
-          vec3 col = mix(uLow, uTop, pow(smoothstep(-0.02, 0.62, d.y), 0.75));
-          float s = max(dot(d, uDir), 0.0);
-          col += uSun * (smoothstep(0.9955, 0.9966, s) * 1.6 + pow(s, 90.0) * 0.35 + pow(s, 9.0) * 0.16);
-          gl_FragColor = vec4(col, 1.0);
-        }`,
-    }));
-    this.sky.frustumCulled = false;
-    this.sky.renderOrder = 2;
-    scene.add(this.sky);
-    this.planet = new THREE.Mesh(new THREE.IcosahedronGeometry(900, 7), new THREE.ShaderMaterial({
-      uniforms: { uColor: { value: palette.high }, uSky: { value: palette.skyTop }, uDir: { value: SUN } },
-      vertexShader: 'varying vec3 vP; void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `uniform vec3 uColor, uSky, uDir; varying vec3 vP;
-        void main() {
-          vec3 n = normalize(cross(dFdx(vP), dFdy(vP)));
-          float lit = smoothstep(-0.25, 0.8, dot(n, uDir));
-          vec3 c = uColor * (0.8 + 0.2 * step(0.5, fract(n.y * 3.0 + n.x * 0.6)));
-          gl_FragColor = vec4(mix(uSky, c, 0.12 + lit * 0.62), 1.0);
-        }`,
-    }));
-    this.planet.position.set(2500, 2050, -6600);
-    this.planet.rotation.z = 0.4;
-    scene.add(this.planet);
-  }
+  environment(biome) { return this.environments[biome] || (this.environments[biome] = createEnvironment(this.stage, biome)); }
 
   buildCockpit() {
     const b = viewBounds(), hw = (b.right - b.left) / 2, hh = (b.bottom - b.top) / 2;
@@ -123,6 +91,8 @@ export class GameScene {
     this.sdt = Math.max(sdt, 1e-4);
     this.lights.length = 0;
     const inGame = view.mode === 'game';
+    // Prepare one more landscape's reflections every second or so, away from the action
+    if (!inGame && this.environments.length < BIOMES.length && this.menuTime > this.environments.length * 1.2) this.environment(this.environments.length);
     const lead = inGame ? players.find(p => p.alive) || players[0] : null;
     this.outside = inGame && (this.chase || view.coop || !lead.alive);
     this.nearest = this.outside ? (view.coop ? 200 : 62) : -12; // things closer to the lens than this are dropped
@@ -132,11 +102,12 @@ export class GameScene {
     const overdrive = inGame && players.some(p => p.alive && p.overdrive > 0);
     const tunnel = inGame ? world.tunnel : null;
     this.speed = inGame ? world.ground * 60 * DEPTH : 260;
-    this.terrain.update(sdt, this.speed, biome, this.time, this.terrain.biome === 2 ? 0.7 : 0.12);
+    this.terrain.update(sdt, this.speed, biome, this.time);
+    this.sky.material.uniforms.uTime.value = this.time;
     this.applyPalette(tunnel);
 
     this.placeCamera(view, lead, overdrive); // first, so drawing can skip what is off screen
-    this.terrain.mesh.visible = this.sky.visible = this.planet.visible = !tunnel;
+    this.terrain.group.visible = this.sky.visible = !tunnel;
     this.tunnel.mesh.visible = !!tunnel;
     if (tunnel) this.drawTunnel(tunnel, lead); else this.drawScenery(sdt);
     this.drawDust(sdt);
@@ -190,18 +161,20 @@ export class GameScene {
   // Lights, fog and sky all follow the landscape's colors
   applyPalette(tunnel) {
     const { palette } = this.terrain, { stage } = this;
+    stage.scene.environment = this.environment(this.terrain.biome);
+    stage.scene.environmentIntensity = tunnel ? 0.25 : 1;
     stage.sun.color.copy(palette.light);
     stage.sun.position.copy(SUN);
     stage.sky.color.copy(palette.skyLow).lerp(WHITE, 0.45);
-    stage.sky.groundColor.copy(palette.mid).multiplyScalar(0.7);
+    stage.sky.groundColor.copy(palette.mid).multiplyScalar(0.8);
     stage.scene.fog.color.copy(palette.skyLow);
-    stage.scene.fog.near = 900; stage.scene.fog.far = 4400;
-    stage.sun.intensity = 2.4; stage.fill.intensity = 1.9;
+    stage.scene.fog.near = 700; stage.scene.fog.far = 5200;
+    stage.sun.intensity = 3; stage.fill.intensity = 0.9;
     if (tunnel) { // lamplight, with daylight growing at the far end
       this.exit = Math.pow(clamp((tunnel.t - SHORTCUT.frames * 0.62) / (SHORTCUT.frames * 0.38), 0, 1), 1.6);
-      stage.scene.fog.color.copy(palette.low).multiplyScalar(0.22).lerp(palette.skyLow, this.exit);
+      stage.scene.fog.color.copy(palette.low).multiplyScalar(0.1).lerp(palette.skyLow, this.exit);
       stage.scene.fog.near = 350; stage.scene.fog.far = 2450;
-      stage.sun.intensity = 0.4; stage.fill.intensity = 2.1;
+      stage.sun.intensity = 0.15; stage.fill.intensity = 2.2;
     }
     stage.scene.background.copy(stage.scene.fog.color);
   }
@@ -257,21 +230,17 @@ export class GameScene {
 
   // ── Scenery ──
   drawScenery(dt) {
-    const { fx, models, terrain } = this, { palette } = terrain;
+    const { fx, models, terrain } = this, { palette, rock } = terrain;
     const SLOT = 74, first = Math.floor((terrain.scroll - 200) / SLOT), last = Math.floor((terrain.scroll + 3500) / SLOT);
     for (const slot of this.props.keys()) if (slot < first || slot > last) this.props.delete(slot);
     for (let slot = first; slot <= last; slot++) {
       let list = this.props.get(slot);
       if (!list) this.props.set(slot, list = this.plant(slot, SLOT));
       for (const p of list) {
-        const accent = p.tint === 'plant' ? palette.plant : palette[p.tint];
-        models.draw(p.model, p.x, p.y, terrain.scroll - p.s, { ry: p.ry, scale: p.scale, sy: p.sy, accent });
+        const accent = p.tint === 'mid' ? rock : palette[p.tint];
+        const z = terrain.scroll - p.s, far = p.lod && z < -760 / Math.max(0.7, p.scale) - 160;
+        models.draw(far ? p.lod : p.model, p.x, p.y, z, { ry: p.ry, scale: p.scale, sy: p.sy, accent });
       }
-    }
-    for (const c of this.clouds) {
-      c.s += dt * this.speed * 0.35;
-      if (c.s > 500) { c.s -= 5000; c.x = (Math.random() - 0.5) * 5200; }
-      models.draw('cloud', c.x, c.y, c.s, { ry: c.ry, scale: c.scale, accent: palette.skyLow });
     }
   }
 
@@ -288,12 +257,12 @@ export class GameScene {
 
   // ── Hidden shortcut ──
   drawGap(g) {
-    const { fx, models, time } = this, { palette } = this.terrain;
+    const { fx, models, time } = this, { rock } = this.terrain;
     const x = X(g.x) + g.side * 8, z = Z(g.y);
     if (z < this.nearest) {
-      models.draw('gap', x, g.alt, z, { accent: palette.mid, scale: 0.86 });
+      models.draw('gap', x, g.alt, z, { accent: rock, scale: 0.86 });
       // Buttress that ties the hole into the cliff behind it
-      for (const [dx, dy, s] of [[150, 40, 5.2], [165, -70, 5.6], [120, 135, 4.6], [230, 10, 7]]) models.draw('boulder', x + g.side * dx, g.alt + dy - 20, z - 40, { scale: s, ry: dx, accent: palette.mid });
+      for (const [dx, dy, s] of [[150, 40, 5.2], [165, -70, 5.6], [120, 135, 4.6], [230, 10, 7]]) models.draw('boulder', x + g.side * dx, g.alt + dy - 20, z - 40, { scale: s, ry: dx, accent: rock });
       fx.glow(x, g.alt, z - 20, 90, GOLD, 0.35 + 0.15 * Math.sin(time * 4));
     }
     // The clue: a few sparks drifting ahead of it
@@ -315,7 +284,7 @@ export class GameScene {
       const z = Z(s.y + (this.alpha - 1) * this.speed / 60 / DEPTH);
       if (z > (this.outside ? 40 : -12)) continue;
       const o = SHORTCUT.slabOverlap;
-      models.draw('slab', -Math.cos(s.angle) * o, WORLD_ALT / 2 - Math.sin(s.angle) * o, z, { rz: s.angle, accent: terrain.palette.mid });
+      models.draw('slab', -Math.cos(s.angle) * o, WORLD_ALT / 2 - Math.sin(s.angle) * o, z, { rz: s.angle, accent: terrain.rock });
     }
   }
 
@@ -326,7 +295,7 @@ export class GameScene {
     const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
     for (let i = 0; i < 4; i++) rnd();
     const list = [], kinds = BIOME_PROPS[terrain.biome];
-    const add = (model, x, s, scale, tint, sy = 1, sink = 8) => list.push({ model, x, s, y: terrain.heightAt(x, s) - sink, scale, tint, sy, ry: rnd() * TAU });
+    const add = (model, x, s, scale, tint, sy = 1, sink = 5) => list.push({ model, lod: LIGHTER.has(model) ? `${model}Far` : null, x, s, y: terrain.heightAt(x, s) - sink, scale, tint, sy, ry: rnd() * TAU });
     for (let i = 0; i < 7; i++) {
       const side = i % 2 ? 1 : -1, s = (slot + rnd()) * SLOT;
       const x = side * (110 + Math.pow(rnd(), 1.4) * 620), kind = kinds[rnd() < 0.62 ? 0 : 1];
@@ -334,7 +303,7 @@ export class GameScene {
       const plantLike = kind !== 'boulder';
       add(kind, x, s, (inside ? 0.55 + rnd() * 0.5 : 0.9 + rnd() * 1.3), plantLike ? 'plant' : 'mid', inside ? 0.9 : 1);
     }
-    if (rnd() < 0.2) add('spire', (rnd() < 0.5 ? -1 : 1) * (330 + rnd() * 90), (slot + 0.5) * SLOT, 1.5 + rnd() * 1.3, 'mid', 1.1, 30);
+    if (rnd() < 0.2) add('spire', (rnd() < 0.5 ? -1 : 1) * (330 + rnd() * 90), (slot + 0.5) * SLOT, 1.5 + rnd() * 1.3, 'mid', 1.1, 10);
     if (slot % 9 === 4) add('tower', (rnd() < 0.5 ? -1 : 1) * (318 + rnd() * 50), (slot + 0.5) * SLOT, 1.2, 'river', 1, 10);
     if (slot % 38 === 20) list.push({ model: 'arch', x: 0, y: 0, s: (slot + 0.5) * SLOT, scale: 1, tint: 'mid', sy: 1, ry: 0 });
     if (slot % 38 === 1) list.push({ model: 'gate', x: 0, y: 0, s: (slot + 0.5) * SLOT, scale: 1, tint: 'river', sy: 1, ry: 0 });
@@ -343,7 +312,7 @@ export class GameScene {
 
   drawWorldObjects(world) {
     for (const o of world.worldObjects.objects) {
-      this.models.draw(o.type, X(o.x), o.alt, Z(o.y), { rx: o.rx, ry: o.ry, scale: o.scale, accent: this.terrain.palette.river });
+      this.models.draw(o.type, X(o.x), o.alt, Z(o.y), { rx: o.rx, ry: o.ry, scale: o.scale, accent: this.terrain.rock });
     }
   }
 
@@ -431,6 +400,7 @@ export class GameScene {
   drawEnemies(world) {
     const { fx, models, time } = this;
     const frozen = world.bombEffect && world.bombEffect.type === 'void';
+    const farther = world.enemies.length > 60 ? -260 : -560; // where the lighter models take over
     for (const e of world.enemies) {
       const c = this.center(e), type = e.enemyType, color = rgb(enemyColor(type));
       if (c.z > this.nearest) continue; // already past you
@@ -470,7 +440,7 @@ export class GameScene {
           o.rx = 0.5; o.ry = time * 0.8 + e.animTimer; o.rz = 0.2;
           break;
       }
-      models.draw(type, c.x, c.y, c.z, o);
+      models.draw(LIGHTER.has(type) && c.z < farther ? `${type}Far` : type, c.x, c.y, c.z, o);
 
       if (e.hasShield && (e.shieldHP > 0 || e.shieldHit > 0)) {
         if (e.shieldHit > 0) e.shieldHit -= this.sdt * 60;
@@ -492,10 +462,9 @@ export class GameScene {
 
   drawFlames(c, size, seed) {
     for (let i = 0; i < 3; i++) {
-      const t = (this.time * 1.5 + seed + i / 3) % 1;
-      this.models.draw('puff', c.x + Math.sin(seed * 9 + i * 2) * size * 0.8, c.y + t * size * 2.4, c.z + 14, {
-        scale: size * (1 - t) * 0.75, ry: seed + t * 3, accent: t < 0.45 ? GOLD : FIRE,
-      });
+      const t = (this.time * 1.3 + seed + i / 3) % 1, x = c.x + Math.sin(seed * 9 + i * 2) * size * 0.5, y = c.y + t * size * 2.6, d = size * (2 + t * 1.4);
+      this.fx.add(FX.SMOKE, x, y + size * 1.4, c.z + 13, d * 1.2, d * 1.2, SMOKE, 0.5, t, 0, seed + i * 0.37);
+      this.fx.add(FX.FIRE, x, y, c.z + 14, d, d * 1.2, FIRE, 0.9, t * 0.8, 0, seed + i * 0.37);
     }
   }
 
@@ -536,7 +505,7 @@ export class GameScene {
     if (b.phase === 'windup') {
       const from = V(b.x + b.w / 2, b.y + b.h, b.alt), locked = b.phaseTimer <= BOSS.aimLockFrames;
       const points = bossPattern(b, 0);
-      const flicker = locked ? (b.phaseTimer % 4 < 2 ? 1.3 : 0.5) : 0.35 + k * 0.6;
+      const flicker = locked ? (b.phaseTimer % 4 < 2 ? 0.8 : 0.3) : 0.25 + k * 0.4;
       for (const p of points) {
         const to = V(p.x, PLAYER_Y - 10, p.alt), reach = b.attack === 'aimed' ? 1 : 0.2 + k * 0.8;
         fx.beam(from, mixv(from, to, reach), locked ? 5 : 3, locked ? WHITE : attack, flicker * (b.attack === 'aimed' ? 0.8 : 0.45));
@@ -612,7 +581,7 @@ export class GameScene {
     else if (kind === 'rapid') for (const d of [-6, 0, 6]) bolt(d, d * 0.7, 0, 0.62);
     else if (kind === 'rocket') models.draw('rocket', x, y, z, { ...up, scale: 0.95, accent: color });
     else if (kind === 'speed') { bolt(-4, 3, -0.8, 0.6); bolt(4, 3, 0.8, 0.6); bolt(-4, -5, -0.8, 0.6); bolt(4, -5, 0.8, 0.6); }
-    else if (kind === 'shield') models.draw('puff', x, y, z, { ry: spin, scale: 9, accent: color });
+    else if (kind === 'shield') models.draw('bossShutter', x, y - 5, z, { rx: 1.57, order: 'XYZ', scale: 1.1, accent: color, tint: color, tintAmount: 0.9 });
     else models.draw('star', x, y, z, { ry: spin, scale: 0.42, accent: color });
   }
 
@@ -652,7 +621,7 @@ export class GameScene {
       // Shots stay readable far away: never smaller than a few pixels
       const s = Math.max(1, -z / 480), p = 1 + 0.12 * Math.sin(time * 16 + b.x);
       fx.add(FX.DARK, x, y, z - 4, 40 * s, 40 * s, rgb('#1a0410'), 0.5);
-      models.draw('orb', x, y, z, { rx: time * 5, ry: time * 4, scale: s * p, accent: DANGER });
+      models.draw(z < -300 ? 'orbFar' : 'orb', x, y, z, { rx: time * 5, ry: time * 4, scale: s * p, accent: DANGER });
       fx.glow(x, y, z + 6, 38 * s, DANGER, 0.55);
       // A ring closes in as it arrives: red if it will hit, pale if it will just miss
       const left = PLAYER_Y - q.y;
@@ -680,7 +649,7 @@ export class GameScene {
     this.fx.add(FX.HEX, 0, WORLD_ALT / 2, Z(w.y), WORLD_W + 200, WORLD_ALT + 220, POWER, 0.6 * fade);
   }
 
-  // ── Effects ── explosions are faceted too: puffs that swell, cool and shrink away
+  // ── Effects ──
   drawEffects() {
     const { fx, models } = this;
     for (const p of particles) {
@@ -694,15 +663,11 @@ export class GameScene {
       if (b.age < 0) continue;
       const t = b.age / b.dur, c = V(b.x, b.y, b.alt), color = rgb(b.color);
       const near = this.outside ? 1 : clamp(-c.z / 160, 0.15, 1); // keep nearby blasts from filling the view
-      for (let i = 0; i < 6; i++) {
-        const a = b.seed + i * 2.4, lag = clamp(t * 1.25 - i * 0.045, 0, 1);
-        const out = b.size * 0.42 * (1 - Math.pow(1 - lag, 3)) * (i ? 1 : 0);
-        const size = b.size * (i ? 0.25 : 0.38) * near * Math.sin(Math.min(1, lag * 1.02 + 0.12) * Math.PI);
-        if (size <= 0.3) continue;
-        const heat = lag * 1.15 + (i % 3) * 0.07;
-        models.draw('puff', c.x + Math.cos(a) * out, c.y + Math.sin(a) * out * 0.9 + t * 8, c.z + Math.sin(a * 1.7) * out * 0.6, {
-          scale: size, rx: a, ry: a * 1.3 + t, accent: heat < 0.22 ? WHITE : heat < 0.42 ? GOLD : heat < 0.68 ? FIRE : SMOKE,
-        });
+      for (let i = 0; i < 4; i++) {
+        const a = b.seed + i * 2.4, k = 1 - Math.pow(1 - t, 3), out = b.size * 0.34 * k * (i ? 1 : 0);
+        const x = c.x + Math.cos(a) * out, y = c.y + Math.sin(a) * out * 0.8 + t * 10, size = b.size * (i ? 1 : 1.5) * near * (0.55 + k * 0.95);
+        fx.add(FX.SMOKE, x, y + t * 12, c.z + 2 + i, size * 1.25, size * 1.25, SMOKE, 0.75, t, a * 0.3, b.seed + i * 0.31);
+        fx.add(FX.FIRE, x, y, c.z + 8 + i, size, size, color, 1, t, a * 0.3, b.seed + i * 0.31);
       }
       fx.glow(c.x, c.y, c.z + 8, b.size * 2.2 * near, color, Math.max(0, 1 - t * 2.6) * 0.8);
       if (b.size > 40) this.light(c, (b.size / 30) * (1 - t), color);
@@ -747,4 +712,5 @@ export class GameScene {
   }
 }
 
+const LIGHTER = new Set(['pine', 'deadTree', 'crystal', 'boulder', 'small', 'medium', 'big', 'kamikaze', 'mine']);
 const BIOME_PROPS = [['pine', 'boulder'], ['pine', 'crystal'], ['deadTree', 'boulder'], ['crystal', 'crystal']];

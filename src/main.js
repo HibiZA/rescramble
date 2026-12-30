@@ -222,7 +222,7 @@ canvas.addEventListener('click', () => {
   if (state === 'help' && ui.hit(taps, ui.helpRects.link)) window.open('https://github.com/HibiZA/rescramble', '_blank', 'noopener');
 });
 
-const DIM = { upgrade: 0.55, paused: 0.55, gameover: 0.6, name: 0.72, scores: 0.72, help: 0.4 };
+const DIM = { menu: 0.12, upgrade: 0.55, paused: 0.55, gameover: 0.6, name: 0.72, scores: 0.72, help: 0.4 };
 
 function frame() {
   const now = performance.now();
@@ -292,15 +292,18 @@ async function boot() {
     Promise.all([document.fonts.load('600 16px Oxanium'), document.fonts.load('700 16px Oxanium')]).catch(() => {}),
     new Promise(r => setTimeout(r, 2500)),
   ]);
+  await new Promise(r => requestAnimationFrame(() => setTimeout(r))); // let the loading text appear first
   try {
     scene = new GameScene(document.getElementById('gl'));
   } catch (err) {
     console.error(err);
+    document.getElementById('loading').remove();
     document.getElementById('nogl').hidden = false;
     return;
   }
   refreshMenuScores();
   lastFrame = performance.now();
   frame();
+  document.getElementById('loading').remove();
 }
 boot();

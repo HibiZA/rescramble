@@ -4,27 +4,68 @@
 
 import * as THREE from 'three';
 import { MODELS } from './models.js';
+import { detailTexture } from './detail.js';
 
-// Flat-shaded painted metal plus: accent paint, glow, hit flash, additive tint and a rim light
+// Physically based surfaces with fine detail worked out per pixel, plus accent paint,
+// glow, hit flash and additive tint.
+// aSurface: metalness, roughness, kind (0 hull plating, 1 rock, 2 foliage, 3 plain), baked shade
 export function createHullMaterial() {
-  const material = new THREE.MeshStandardMaterial({
-    vertexColors: true, metalness: 0.3, roughness: 0.5, envMapIntensity: 0.75,
-  });
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 1, roughness: 1, envMapIntensity: 1 });
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.uDetail = { value: detailTexture() };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
-        attribute vec2 aMask; attribute vec3 iAccent; attribute vec4 iFx;
-        varying vec2 vMask; varying vec3 vAccent; varying vec4 vFx;`)
+        attribute vec2 aMask; attribute vec4 aSurface; attribute vec3 iAccent; attribute vec4 iFx;
+        varying vec2 vMask; varying vec3 vAccent; varying vec4 vFx, vSurface; varying vec3 vObj, vObjN;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vMask = aMask; vAccent = iAccent; vFx = iFx;`);
+        vMask = aMask; vAccent = iAccent; vFx = iFx; vSurface = aSurface; vObj = position; vObjN = normal;`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying vec2 vMask; varying vec3 vAccent; varying vec4 vFx;`)
+        uniform sampler2D uDetail;
+        varying vec2 vMask; varying vec3 vAccent; varying vec4 vFx, vSurface; varying vec3 vObj, vObjN;
+        float hash1(vec2 p) { p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
+        vec4 around(float scale) { // detail from three sides
+          vec3 w = pow(abs(vObjN), vec3(4.0)); w /= w.x + w.y + w.z; vec3 p = vObj * scale;
+          return texture2D(uDetail, p.zy) * w.x + texture2D(uDetail, p.xz) * w.y + texture2D(uDetail, p.xy) * w.z;
+        }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-        diffuseColor.rgb = mix(diffuseColor.rgb, vAccent, vMask.x);`)
+        diffuseColor.rgb = mix(diffuseColor.rgb, vAccent, vMask.x) * vSurface.w;
+        float relief = 0.0, roughAdd = 0.0;
+        if (vSurface.z < 0.5) {
+          // Plating: staggered panels with seams, each a slightly different batch of metal
+          vec2 q = vec2(vObj.x / 7.0, vObj.z / 10.5); float row = floor(q.y); q.x += hash1(vec2(row, 3.0));
+          vec2 cell = vec2(floor(q.x), row), f = fract(q), edge = min(f, 1.0 - f) * vec2(7.0, 10.5);
+          float px = max(fwidth(vObj.x) + fwidth(vObj.z), 0.0001), seen = clamp(1.4 - px * 1.8, 0.0, 1.0);
+          float seam = (1.0 - smoothstep(0.12, 0.16 + px, min(edge.x, edge.y))) * seen * step(0.25, abs(vObjN.y));
+          vec4 grime = around(0.021);
+          float batch = hash1(cell);
+          diffuseColor.rgb *= (1.0 - 0.6 * seam) * (0.93 + 0.12 * batch) * (0.84 + 0.26 * grime.b);
+          roughAdd = (batch - 0.5) * 0.12 + (grime.b - 0.5) * 0.3 + seam * 0.3;
+          relief = -seam * 0.35;
+        } else if (vSurface.z < 1.5) {
+          float zoom = vSurface.z > 1.2 ? 0.3 : 1.0; // cliffs carry a larger pattern than boulders
+          vec4 big = around(0.013 * zoom), fine = around(0.05 * zoom);
+          float h = big.b * 0.6 + fine.b * 0.4;
+          diffuseColor.rgb *= (0.5 + 0.9 * h) * (1.0 - 0.45 * big.a);
+          relief = (big.b * 9.0 + fine.b * 2.6 - big.a * 1.5) / zoom;
+        } else if (vSurface.z < 2.5) {
+          vec4 n = around(0.12);
+          diffuseColor.rgb *= 0.3 + 0.75 * n.b;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.25, 1.12, 0.7), smoothstep(0.55, 0.8, n.b) * 0.6);
+          relief = n.b * 1.6;
+        }`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n        roughnessFactor = clamp(vSurface.y + roughAdd, 0.05, 1.0);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n        metalnessFactor = vSurface.x * (1.0 - vMask.x * 0.45);')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        { // bump from the relief above, using screen derivatives
+          vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx);
+          float det = dot(sx, r1); vec2 dh = vec2(dFdx(relief), dFdy(relief));
+          vec3 bent = abs(det) * normal - sign(det) * (dh.x * r1 + dh.y * r2);
+          if (dot(bent, bent) > 1e-12) normal = normalize(mix(normal, normalize(bent), 0.8));
+        }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         float rim = pow(1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 3.0);
-        totalEmissiveRadiance += diffuseColor.rgb * vMask.y + vAccent * rim * 0.12;
+        totalEmissiveRadiance += mix(diffuseColor.rgb, vAccent, vMask.x) * vMask.y;
         totalEmissiveRadiance += vFx.yzw * (0.35 + rim) + vec3(vFx.x);`);
   };
   return material;

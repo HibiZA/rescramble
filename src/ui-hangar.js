@@ -6,11 +6,13 @@ import { ctx, viewBounds } from './canvas.js';
 import { C } from './constants.js';
 import { RUN } from './gameconfig.js';
 import { UPGRADE_BY_ID, TAGS, cardsLeft } from './upgrades.js';
+import { SHIPS } from './entities.js';
+import { dealOpen } from './visitors.js';
 import { BRANCHES, SKILLS, SKILL_BY_ID, reachable, canBuy, affordable, wallet } from './skills.js';
 import { LANDSCAPES, CONDITIONS } from './routes.js';
 import { drawSkillIcon } from './icons.js';
 import { touch } from './input.js';
-import { W, INK, MUTED, GOLD, MINT, SCRAP, text, rect, panel, wrap, fmt, button, scrap, dot, drawPips, drawLives, drawBadge } from './ui.js';
+import { W, INK, MUTED, RED, GOLD, MINT, SCRAP, text, rect, panel, wrap, fmt, button, scrap, dot, drawPips, drawLives, drawBadge } from './ui.js';
 
 // ── Hangar ──
 export const hangarRects = {
@@ -120,17 +122,50 @@ function vista(place, x, y, w, h) {
   ctx.restore();
 }
 
-// ── Skill tree ──
+// ── Visitor ──
+export const dealRect = (i) => ({ x: 60, y: 366 + i * 72, w: 360, h: 64 });
+
+export function renderVisitor(who, deals, selected, result, money, time, age) {
+  const k = 1 - (1 - Math.min(1, age * 3)) ** 3;
+  panel(44, 268, 392, 84, { fill: 'rgba(8,13,30,0.94)', stroke: who.color, line: 2, cut: 14 });
+  text(who.name, W / 2, 292, 30, who.color, { align: 'center', glow: 8, alpha: k });
+  wrap(result ? '' : who.says, 46).forEach((l, i, all) => text(l, W / 2, 327 + (i - (all.length - 1) / 2) * 18, 17.5, '#dfe8ff', { align: 'center', alpha: k }));
+  if (result) {
+    panel(44, 366, 392, 92, { fill: 'rgba(8,13,30,0.94)' });
+    wrap(result, 42).forEach((l, i, all) => text(l, W / 2, 412 + (i - (all.length - 1) / 2) * 21, 21, '#ffffff', { align: 'center' }));
+    text(touch.used ? 'Tap to go on' : 'Enter to go on', W / 2, 484, 19, MUTED, { align: 'center' });
+    return;
+  }
+  scrap(424, 290, money, 18, { align: 'right' });
+  deals.forEach((deal, i) => {
+    const r = dealRect(i), on = i === selected, open = dealOpen(deal, money), color = !open ? '#77708f' : deal.bad ? '#ff6b8c' : who.color;
+    panel(r.x, r.y, r.w, r.h, { fill: on ? 'rgba(18,26,52,0.97)' : 'rgba(8,13,30,0.92)', stroke: on ? color : 'rgba(132,148,186,0.35)', line: on ? 2.5 : 1 });
+    text(touch.used ? deal.label : `${i + 1}  ${deal.label}`, r.x + 14, r.y + 18, 21, open ? '#ffffff' : MUTED);
+    if (deal.cost) scrap(r.x + r.w - 14, r.y + 18, deal.cost, 18, { align: 'right', color: open ? SCRAP : '#8a7f7a' });
+    if (deal.bonus) scrap(r.x + r.w - 14, r.y + 18, `+${deal.bonus}`, 18, { align: 'right' });
+    wrap(deal.detail, 52).slice(0, 2).forEach((l, j) => text(l, r.x + 14, r.y + 37 + j * 14, 15.5, open ? '#cbd6f2' : '#8791ad'));
+  });
+}
+
+// ── Skill tree ── two pages: the tree, and what each ship can learn
+export const onPage = (s, page) => (s.ship !== undefined) === !!page;
+export const firstShipSkill = (ship) => SKILLS.find(s => s.ship === ship).id;
 const columnX = (c) => W / 2 + (c - 1) * 156;
-const nodeAt = (s) => ({ x: columnX(s.column) + s.side * 35, y: 122 + s.row * 57 });
+const shipX = (ship) => 50 + ship * 95;
+const nodeAt = (s) => s.ship !== undefined ? { x: shipX(s.ship), y: 212 + s.row * 82 } : { x: columnX(s.column) + s.side * 35, y: 122 + s.row * 57 };
 export const nodeRect = (s) => { const p = nodeAt(s); return { x: p.x - 34, y: p.y - 28, w: 68, h: 56 }; };
-export const treeRects = { buy: { x: 300, y: 516, w: 164, h: 46 }, back: { x: 150, y: 594, w: 180, h: 36 } };
+export const treeRects = {
+  buy: { x: 300, y: 516, w: 164, h: 46 }, back: { x: 150, y: 594, w: 180, h: 36 },
+  pages: [{ x: 10, y: 18, w: 132, h: 40 }, { x: 148, y: 18, w: 132, h: 40 }],
+};
 
 // The next skill in the direction of an arrow key
 export function moveInTree(id, dx, dy) {
   const from = nodeAt(SKILL_BY_ID[id]);
   let best = id, score = Infinity;
+  const page = SKILL_BY_ID[id].ship === undefined ? 0 : 1;
   for (const s of SKILLS) {
+    if (!onPage(s, page)) continue;
     const p = nodeAt(s), along = (p.x - from.x) * dx + (p.y - from.y) * dy, off = Math.abs((p.x - from.x) * dy) + Math.abs((p.y - from.y) * dx);
     if (along < 20) continue;
     const d = along + off * 2.2;
@@ -140,14 +175,29 @@ export function moveInTree(id, dx, dy) {
 }
 
 // bought: { id, age } of the last purchase, for the flash
-export function renderTree(progress, selected, bought, pure, time) {
+export function renderTree(progress, page, selected, bought, pure, time) {
   const owned = progress.skills;
-  text('SKILL TREE', 16, 34, 36, INK, { glow: 8 });
-  text(`${owned.length} of ${SKILLS.length}`, 16, 60, 18, MUTED);
-  scrap(W - 16, 36, progress.salvage, 36, { align: 'right' });
-  if (pure) text('Switched off for this run. P on the menu.', W - 16, 62, 17, GOLD, { align: 'right' });
+  const shown = SKILLS.filter(s => onPage(s, page));
+  ['SKILL TREE', 'SHIP SKILLS'].forEach((label, i) => {
+    const r = treeRects.pages[i], on = i === page, key = touch.used ? '' : i ? 'E  ' : 'Q  ';
+    panel(r.x, r.y, r.w, r.h, { fill: on ? 'rgba(22,32,62,0.96)' : 'rgba(8,13,30,0.8)', stroke: on ? '#ffffff' : 'rgba(132,148,186,0.4)', line: on ? 2 : 1, cut: 8 });
+    text(key + label, r.x + r.w / 2, r.y + r.h / 2 + 1, 18, on ? '#ffffff' : MUTED, { align: 'center' });
+  });
+  scrap(W - 16, 31, progress.salvage, 32, { align: 'right' });
+  if (!pure) text(`${shown.filter(s => owned.includes(s.id)).length} of ${shown.length}`, W - 16, 60, 16, MUTED, { align: 'right' });
+  if (pure) text('Switched off for this run. P on the menu.', W - 16, 60, 15, GOLD, { align: 'right' });
 
-  BRANCHES.forEach((branch, c) => {
+  if (page) SHIPS.forEach((ship, i) => {
+    const x = shipX(i), open = progress.unlockedShips.includes(i), n = shown.filter(s => s.ship === i && owned.includes(s.id)).length;
+    panel(x - 45, 76, 90, 370, { fill: 'rgba(7,12,28,0.72)', stroke: 'rgba(132,148,186,0.22)', cut: 10 });
+    rect(x - 45, 76, 90 * n / 3, 3, ship.color);
+    text(ship.name, x, 96, 18, open ? ship.color : MUTED, { align: 'center' });
+    text('STARTS WITH', x, 118, 12, MUTED, { align: 'center' });
+    drawBadge(UPGRADE_BY_ID[ship.card], x, 139, 10, TAGS[UPGRADE_BY_ID[ship.card].tags[0]], false);
+    text(UPGRADE_BY_ID[ship.card].name, x, 160, 13, INK, { align: 'center' });
+    if (!open) { text('LOCKED', x, 421, 15, RED, { align: 'center' }); text(ship.unlock, x, 435, 12, MUTED, { align: 'center' }); }
+  });
+  else BRANCHES.forEach((branch, c) => {
     const x = columnX(c), n = SKILLS.filter(s => s.column === c && owned.includes(s.id)).length;
     panel(x - 75, 76, 150, 370, { fill: 'rgba(7,12,28,0.72)', stroke: 'rgba(132,148,186,0.22)', cut: 12 });
     rect(x - 75, 76, 150 * n / 9, 3, branch.color);
@@ -156,7 +206,7 @@ export function renderTree(progress, selected, bought, pure, time) {
 
   // Wires first, so the gems sit on top
   ctx.lineCap = 'round';
-  for (const s of SKILLS) {
+  for (const s of shown) {
     const to = nodeAt(s);
     for (const id of s.needs) {
       const from = nodeAt(SKILL_BY_ID[id]), live = owned.includes(id), full = live && owned.includes(s.id);
@@ -167,9 +217,9 @@ export function renderTree(progress, selected, bought, pure, time) {
       ctx.globalAlpha = 1;
     }
   }
-  for (const s of SKILLS) drawNode(s, progress, s.id === selected, bought, time);
+  for (const s of shown) drawNode(s, progress, s.id === selected, bought, time);
 
-  const s = SKILL_BY_ID[selected], mine = owned.includes(s.id), open = reachable(s, owned), can = canBuy(s, progress);
+  const s = SKILL_BY_ID[selected], mine = owned.includes(s.id), flown = s.ship === undefined || progress.unlockedShips.includes(s.ship), open = flown && reachable(s, owned), can = canBuy(s, progress);
   panel(8, 452, W - 16, 130, { fill: 'rgba(8,13,30,0.94)', stroke: s.color, cut: 12 });
   text(s.name, 24, 476, 27, s.color);
   wrap(s.desc, 46).forEach((line, k) => text(line, 24, 499 + k * 17, 19, '#dfe8ff'));
@@ -182,7 +232,7 @@ export function renderTree(progress, selected, bought, pure, time) {
   if (mine) text('OWNED', r.x + r.w / 2, r.y + 23, 26, MINT, { align: 'center' });
   else if (!open) {
     text('LOCKED', r.x + r.w / 2, r.y + 10, 22, MUTED, { align: 'center' });
-    text(`Needs ${s.needs.map(id => SKILL_BY_ID[id].name).join(' or ')}`, r.x + r.w - 2, r.y + 34, 13.5, MUTED, { align: 'right' });
+    text(flown ? `Needs ${s.needs.map(id => SKILL_BY_ID[id].name).join(' or ')}` : `Unlock ${SHIPS[s.ship].name} first`, r.x + r.w - 2, r.y + 34, 13.5, MUTED, { align: 'right' });
   } else {
     button(r, '', can ? SCRAP : '#77708f', can, time);
     const label = touch.used ? 'BUY' : 'ENTER';
@@ -196,7 +246,7 @@ export function renderTree(progress, selected, bought, pure, time) {
 }
 
 function drawNode(s, progress, on, bought, time) {
-  const { x, y } = nodeAt(s), mine = progress.skills.includes(s.id), open = reachable(s, progress.skills), can = canBuy(s, progress);
+  const { x, y } = nodeAt(s), mine = progress.skills.includes(s.id), open = reachable(s, progress.skills) && (s.ship === undefined || progress.unlockedShips.includes(s.ship)), can = canBuy(s, progress);
   const fresh = bought && bought.id === s.id ? Math.max(0, 1 - bought.age / 0.9) : 0, r = (s.row === 5 ? 23 : 20) * (1 + fresh * 0.35);
   const hex = (R) => { ctx.beginPath(); for (let i = 0; i < 6; i++) ctx[i ? 'lineTo' : 'moveTo'](x + Math.sin(i / 6 * 6.2832) * R, y - Math.cos(i / 6 * 6.2832) * R); ctx.closePath(); };
   ctx.save();
@@ -215,7 +265,7 @@ function drawNode(s, progress, on, bought, time) {
   if (fresh) { hex(r + (1 - fresh) * 46); ctx.lineWidth = 3; ctx.strokeStyle = '#ffffff'; ctx.globalAlpha = fresh; ctx.stroke(); }
   ctx.restore();
   drawSkillIcon(ctx, s.id, x, y, 23, mine ? '#150b08' : open ? s.color : '#7f8bb0', open || mine ? 1 : 0.7);
-  if (!mine) text(`${s.cost}`, x, y + r + 6, 14, can ? '#ffffff' : MUTED, { align: 'center', alpha: open ? 1 : 0.6 });
+  if (!mine) text(`${s.cost}`, x, y + r + (on ? 13 : 6), 14, can ? '#ffffff' : MUTED, { align: 'center', alpha: open ? 1 : 0.6 });
 }
 
 // ── Victory ──

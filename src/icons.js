@@ -28,6 +28,24 @@ const P = {
   lootRun: 'M3 20a9 9 0 0 1 18 0M8 20a4 4 0 0 1 8 0M12 3v4M9.500 5l2.500 3 2.500-3',
   dealer: 'M5 6h9v14H5zM9 6l1-3 9 2-2 13h-3M9.500 10.500l2 2.500-2 2.500-2-2.500z',
 };
+// Ship skills
+Object.assign(P, {
+  recycler: 'M7 7l5-4 5 4M12 3v7M4 13l2 6 6 1M20 13l-2 6-6 1M9 17l3 3-3 3',
+  lightTouch: 'M4 18C8 8 14 6 20 6M12 12a2 2 0 1 0 0 4 2 2 0 1 0 0-4M4 10c3-4 7-6 12-6',
+  blackout: 'M4 4l16 16M8 9l-3 5h5l-1 6M11 6l3-4-1 7h6l-4 5',
+  ramjet: 'M3 8h10l6 4-6 4H3l3-4zM19 12h3',
+  slipstream: 'M3 7h11a3 3 0 1 0-3-3M3 12h16M3 17h9a3 3 0 1 1-3 3',
+  comet: 'M15 6a4 4 0 1 0 3 7 4 4 0 0 0-3-7M11 11 3 20M10 8 4 12M14 15l-4 6',
+  bulwark: 'M4 5h16v5H4zM4 10h8v5H4zM12 10h8v5h-8zM12 21v-4M9 19l3-3 3 3',
+  deepShields: 'M12 2l8 3v6c0 5-4 8-8 10-4-2-8-5-8-10V5zM12 6l4.500 2v3.500c0 2.500-2 4.500-4.500 5.500-2.500-1-4.500-3-4.500-5.500V8z',
+  aftershock: 'M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2',
+  hotLoad: 'M12 3c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 1-3-1-5 1-9z',
+  lastStand: 'M12 4a7 7 0 0 0-5 12v4h10v-4a7 7 0 0 0-5-12M9.500 11v1M14.500 11v1M10 20v-3M14 20v-3',
+  feeder: 'M3 9h18v6H3zM7 9v6M11 9v6M15 9v6M12 3v3M12 18v3',
+  shatter: 'M12 2v20M3 7l18 10M21 7 3 17M12 6l-3-2M12 6l3-2M12 18l-3 2M12 18l3 2',
+  ghost: 'M6 20V10a6 6 0 0 1 12 0v10l-3-2-3 2-3-2zM10 10v1.500M14 10v1.500',
+  reaper: 'M6 21 16 4M16 4c-6-2-11 1-13 6 5-3 9-3 11-1',
+});
 const paths = {};
 
 export function drawSkillIcon(ctx, id, x, y, size, color, alpha = 1) {

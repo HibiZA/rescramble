@@ -1,6 +1,7 @@
 // Every one-shot sound of the game. Levels live in the calls, in decibels.
 import { sample, variants, isBuilt, BASE } from './bank.js';
 import { clamp, db } from './dsp.js';
+import { createCharges } from './charges.js';
 
 const PENTATONIC = [0, 3, 5, 7, 10];
 const spread = amount => 1 + (Math.random() * 2 - 1) * amount;
@@ -30,6 +31,8 @@ export function createSounds(mix, getRoot) {
   // Brings any root into the octave from middle C, so cues sit in the same range in every key
   const cue = (step, octave = 0) => tone(step, octave) + 12 * Math.ceil((60 - getRoot()) / 12);
   const note = (name, midi, options) => play(sample(name), { bus: 'info', rate: 2 ** ((midi - BASE[name]) / 12), echo: 0.2, ...options });
+
+  const charge = createCharges(mix, next);
 
   // ── Player ──
   let heat = 0, heatTime = 0, shots = 0;
@@ -192,113 +195,81 @@ export function createSounds(mix, getRoot) {
     mix.duckMusic(9, 1.3, 0.5);
   }
 
-  // ── Charges ──
-  // Built live, because each must last exactly as long as the wind-up.
-  let charges = [];
-  function charge(kind, seconds, at) {
-    const now = ctx.currentTime, length = clamp(+seconds || 0, 0.08, 8), end = now + length;
-    charges = charges.filter(c => c.end > now);
-    const near = clamp(at?.near ?? 1, 0, 1);
-    // A twin that ends at the same moment tells the player nothing new
-    if (charges.some(c => c.kind === kind && Math.abs(c.end - end) < 0.05)) return;
-    const same = charges.filter(c => c.kind === kind);
-    if (same.length >= 3 || charges.length >= 6) {
-      const pool = same.length >= 3 ? same : charges;
-      const farthest = pool.reduce((a, b) => (b.near < a.near ? b : a));
-      if (farthest.near > near) return;
-      farthest.stop();
+  // ── Bosses, dangers and encounters ──
+  const rumble = (seconds, at) => charge('rumble', seconds, at);
+  // [sound, level, most at once, what else]
+  const BURSTS = {
+    fall: ['icicle', -11, 3, { bus: 'info', echo: 0.15 }],
+    ice: ['iceSmash', -2, 3, { echo: 0.22 }],
+    lava: ['geyser', -2, 3, { echo: 0.2 }],
+    glass: ['shatter', -8.5, 3, { echo: 0.28 }],
+    beam: ['beam', -7, 1, { bus: 'info', echo: 0.2 }],
+  };
+  function burst(kind, at) {
+    if (!BURSTS[kind]) return;
+    const [name, level, max, options] = BURSTS[kind];
+    merged(kind, 0.06, () => play(next(name), {
+      gain: db(level) * (options.bus ? 1 : busy(0.6)), rate: spread(0.05), at, floor: 0.2, group: name, max, ...options,
+    }));
+  }
+  function freeze(at) {
+    merged('freeze', 0.06, () => play(next('frost'), { bus: 'info', gain: db(-10), rate: spread(0.03), at, echo: 0.3, group: 'frost', max: 3 }));
+  }
+  function refreeze(at) {
+    if (!ready('refreeze', 0.3)) return;
+    play(sample('refreeze'), { bus: 'info', gain: db(-6), at, echo: 0.3, floor: 0.4, group: 'refreeze', max: 1 });
+    mix.duckMusic(4, 1, 0.3);
+  }
+  function mirror(at) {
+    if (!ready('mirror', 0.3)) return;
+    play(sample('mirrorSplit'), { bus: 'info', gain: db(-7), at, echo: 0.45, floor: 0.4, group: 'mirror', max: 1 });
+    mix.duckMusic(5, 0.5, 0.3);
+  }
+  function reserve() {
+    if (!ready('reserve', 0.3)) return;
+    play(sample('reserve'), { bus: 'info', gain: db(-1), echo: 0, group: 'reserve', max: 1 });
+    mix.duckBed(9, 0.42, 0.1);
+    mix.duckMusic(6, 0.6, 0.3);
+  }
+  function distress() {
+    if (!ready('distress', 0.5)) return;
+    note('radio', cue(3, 1), { gain: db(-11), echo: 0.15, group: 'distress', max: 1 });
+    mix.duckMusic(6, 1.1, 0.4);
+  }
+  // Three brass notes home into the relative major, with warm chords under them
+  function rescued() {
+    if (!ready('rescued', 0.5)) return;
+    [[2, 0, 0.13], [3, 0.15, 0.13], [6, 0.3, 0.75]].forEach(([step, delay, length]) => note('horn', cue(step), { gain: db(-11), delay, length, echo: 0.3 }));
+    [1, 2, 3].forEach(step => note('rise', cue(step), { gain: db(-15.5), delay: 0.12, echo: 0.3 }));
+    [6, 7, 8, 11].forEach((step, i) => note('chime', cue(step), { gain: db(-16 - i * 0.5), delay: 0.34 + i * 0.08, echo: 0.45, group: 'rescued', max: 6 }));
+    mix.duckMusic(6, 0.9, 0.4);
+  }
+  // The hunt is on: galloping drums, and a horn that keeps climbing
+  function bounty() {
+    if (!ready('bounty', 0.5)) return;
+    const s16 = 0.115;
+    [0, 2, 3, 4, 6, 7, 8].forEach((at, i) => play(sample('tom'), { bus: 'info', gain: db(-11 + (at % 4 ? -3 : 0)), rate: 0.85 + i * 0.05, delay: at * s16, echo: 0.15, group: 'bountyDrum', max: 8 }));
+    [[0, 0, 0.8], [3, 0, 0.7], [4, 1, 1.6], [7, 2, 0.7], [8, 3, 4]].forEach(([at, step, long]) => {
+      note('horn', cue(step), { gain: db(-11), delay: at * s16, length: long * s16, echo: 0.25 });
+      note('horn', cue(step, -1), { gain: db(-13), delay: at * s16, length: long * s16, echo: 0.25 });
+    });
+    mix.duckMusic(7, 1.1, 0.4);
+  }
+  function visitor() {
+    if (!ready('visitor', 0.5)) return;
+    const pan = -0.7;
+    play(sample('door'), { bus: 'info', gain: db(-10), at: { pan }, echo: 0.3, group: 'door', max: 1 });
+    // Walks over from the door and stops in front of you
+    for (let i = 0; i < 4; i++) {
+      play(next('step'), { bus: 'info', gain: db(-17 + i * 1.7), rate: spread(0.04), at: { pan: pan * (1 - i / 3), near: 1 }, delay: 0.72 + i * 0.27, echo: 0.3 - i * 0.05, group: 'step', max: 6 });
     }
-
-    const { make } = mix;
-    const panner = make('StereoPanner', { pan: clamp(at?.pan || 0, -1, 1) * 0.8 }, mix.buses.info);
-    const amp = make('Gain', { gain: 0 }, panner);
-    const tone = make('BiquadFilter', { type: 'lowpass', Q: 1 }, amp);
-    const nodes = [panner, amp, tone], sources = [];
-    const add = (node, ...rest) => { nodes.push(node, ...rest); return node; };
-    const osc = (type, from, to, ...targets) => {
-      const o = add(make('Oscillator', { type }, ...targets));
-      o.frequency.setValueAtTime(from, now);
-      o.frequency.exponentialRampToValueAtTime(to, end);
-      sources.push(o);
-      return o;
-    };
-    // Loudness grows to the very end, then stops on the attack
-    const loud = db({ spread: -3, aimed: -11, ring: -6, mine: -13 }[kind] ?? -10) * (0.5 + 0.5 * near);
-    amp.gain.setValueAtTime(0, now);
-    amp.gain.linearRampToValueAtTime(loud * 0.45, now + Math.min(0.03, length * 0.2));
-    amp.gain.exponentialRampToValueAtTime(loud, end - 0.014);
-    amp.gain.linearRampToValueAtTime(0, end);
-    const sweep = (from, to) => {
-      tone.frequency.setValueAtTime(from, now);
-      tone.frequency.exponentialRampToValueAtTime(to, end);
-    };
-
-    if (kind === 'aimed') {
-      // Lock-on: beeps that close up into one solid tone
-      const gate = add(make('Gain', { gain: 0 }, tone));
-      osc('square', 988, 988, add(make('Gain', { gain: 0.5 }, gate)));
-      osc('triangle', 1976, 1976, add(make('Gain', { gain: 0.5 }, gate)));
-      osc('sine', 494, 494, gate);
-      sweep(2400, 5200);
-      const solid = end - length * 0.24;
-      let t = now, gap = clamp(length * 0.2, 0.05, 0.17);
-      while (t < solid - 0.02) {
-        gate.gain.setTargetAtTime(1, t, 0.002);
-        gate.gain.setTargetAtTime(0, t + gap * 0.5, 0.004);
-        t += gap;
-        gap = Math.max(0.042, gap * 0.86);
-      }
-      gate.gain.setTargetAtTime(1, solid, 0.003);
-    } else if (kind === 'ring') {
-      // A deep turbine: slow throb that spins faster and faster and sucks the air in
-      const spin = add(make('Gain', { gain: 0.55 }, tone));
-      const carrier = osc('sawtooth', 58, 174, spin);
-      osc('sine', 87, 261, add(make('Gain', { gain: 90 }, carrier.frequency)));
-      osc('triangle', 116, 348, spin);
-      osc('sine', 3.5, 17, add(make('Gain', { gain: 0.45 }, spin.gain)));
-      sweep(260, 1900);
-      tone.Q.value = 4;
-      const air = ctx.createBufferSource(), band = add(make('BiquadFilter', { type: 'bandpass', Q: 2.5 }, spin));
-      air.buffer = sample('wind');
-      air.loop = true;
-      band.frequency.setValueAtTime(260, now);
-      band.frequency.exponentialRampToValueAtTime(3000, end);
-      air.connect(band);
-      sources.push(air);
-      nodes.push(air);
-    } else if (kind === 'mine') {
-      // Tiny metallic two-note trill, higher than anything else in the game
-      const trill = osc('square', 1568, 1568, add(make('Gain', { gain: 0.6 }, tone)));
-      const ping = osc('sine', 3136, 3136, tone);
-      const step = clamp(length / 5, 0.022, 0.05);
-      for (let t = now, i = 0; t < end - 0.01; t += step, i++) {
-        const up = i % 2 ? 1.335 : 1;
-        trill.frequency.setValueAtTime(1568 * up, t);
-        ping.frequency.setValueAtTime(3136 * up, t);
-      }
-      tone.frequency.value = 5500;
-    } else {
-      // Spread: one voice that fans out into a wide, fluttering chord
-      const flutter = add(make('Gain', { gain: 0.65 }, tone));
-      osc('triangle', 7, 26, add(make('Gain', { gain: 0.35 }, flutter.gain)));
-      for (const ratio of [0.5, 1, 1.335, 1.782]) osc('sawtooth', 196, 392 * ratio, add(make('Gain', { gain: 0.42 }, flutter)));
-      sweep(700, 4600);
-      tone.Q.value = 2;
-    }
-
-    const entry = {
-      kind, end, near,
-      stop() {
-        charges = charges.filter(c => c !== entry);
-        amp.gain.cancelScheduledValues(ctx.currentTime);
-        amp.gain.setTargetAtTime(0, ctx.currentTime, 0.008);
-        for (const s of sources) s.stop(ctx.currentTime + 0.05);
-      },
-    };
-    charges.push(entry);
-    mix.track(sources[0], nodes);
-    for (const s of sources) { s.start(now); s.stop(end + 0.005); }
-    mix.duckBed(3 * (0.5 + 0.5 * near), Math.max(0, length - 0.05), 0.08);
+    [3, 5].forEach((step, i) => note('chime', cue(step), { gain: db(-14 + i), delay: 1.85 + i * 0.14, echo: 0.35, group: 'visitor', max: 4 }));
+    mix.duckMusic(3, 1.9, 0.4);
+  }
+  function curse() {
+    if (!ready('curse', 0.3)) return;
+    note('curse', cue(0, -1), { gain: db(-7.5), echo: 0.45, group: 'curse', max: 1 });
+    mix.duckMusic(9, 1.5, 0.6);
   }
 
   // ── Flow ──
@@ -420,5 +391,6 @@ export function createSounds(mix, getRoot) {
     hit, armorHit, explosion, zap, enemyShoot, flyby, bossExplosion, resetBossDeath, bossWarning, charge,
     comboStep, comboTier, comboLost, rest, upgrade, overdrive, overdriveBeep, menuSelect,
     salvage, skill, repair, reroll, route, launch, secondWind, victory,
+    rumble, burst, freeze, refreeze, mirror, reserve, distress, rescued, bounty, visitor, curse,
   };
 }

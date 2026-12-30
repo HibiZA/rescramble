@@ -90,7 +90,8 @@ export function sfxFlyby(at) { live()?.sounds.flyby(at); }
 export function sfxBossExplosion(at) { live()?.sounds.bossExplosion(at); }
 export function resetBossDeathPitch() { engine?.sounds.resetBossDeath(); }
 export function sfxBossWarning() { live()?.sounds.bossWarning(); }
-// kind: 'spread' | 'aimed' | 'ring' | 'mine'. Ends exactly when the attack lands.
+// kind: 'spread' | 'aimed' | 'ring' | 'mine', and for the later bosses 'icefall' | 'freeze' | 'dive' | 'charge' |
+// 'spit' | 'mirror' | 'sweep'. Ends exactly when the attack lands.
 export function sfxCharge(kind, seconds, at) { live()?.sounds.charge(kind, seconds, at); }
 
 // ── Flow ──
@@ -115,11 +116,31 @@ export function sfxLaunch() { live()?.sounds.launch(); }
 export function sfxVictory() { live()?.sounds.victory(); }
 export function sfxSecondWind() { live()?.sounds.secondWind(); }
 
+// ── Bosses, dangers and encounters ── at: {pan, near}
+export function sfxRumble(seconds, at) { live()?.sounds.rumble(seconds, at); } // something huge under the ground
+export function sfxBurst(kind, at) { live()?.sounds.burst(kind, at); } // 'ice' | 'fall' | 'lava' | 'glass' | 'beam'
+export function sfxFreeze(at) { live()?.sounds.freeze(at); } // a piece of sky freezes over
+export function sfxRefreeze(at) { live()?.sounds.refreeze(at); } // the ice boss grows its armour back
+export function sfxMirror(at) { live()?.sounds.mirror(at); } // the crystal boss splits into three
+export function sfxReserve() { live()?.sounds.reserve(); } // out of fuel, the reserve tank cuts in
+export function sfxDistress() { live()?.sounds.distress(); }
+export function sfxRescued() { live()?.sounds.rescued(); }
+export function sfxBounty() { live()?.sounds.bounty(); }
+export function sfxVisitor() { live()?.sounds.visitor(); } // somebody walks into the hangar
+export function sfxCurse() { live()?.sounds.curse(); } // taking a cursed card
+// Sandstorm, 0 calm to 1 full. Call every frame while flying. Leaving the flight in any way ends it.
+export function setStorm(strength) { engine?.setStorm(strength); }
+function silenceStorm() { engine?.silenceStorm(ctx.state !== 'running'); }
+
 // ── Continuous ── call every frame while flying: {on, speed: 0..1, strain: 0..1, overdrive}
-export function setEngine(state) { live()?.setFlight(state); }
+export function setEngine(state) {
+  live()?.setFlight(state);
+  if (!state?.on) silenceStorm();
+}
 
 // The hangar ambience keeps going until it is switched off
 export function setHangar(on) {
+  if (on) silenceStorm();
   if (!!on === hangarOpen) return;
   hangarOpen = !!on;
   engine?.setHangar(hangarOpen, ctx.state !== 'running');
@@ -132,6 +153,7 @@ export function startMusic() {
 }
 export function stopMusic() {
   musicWanted = false;
+  silenceStorm();
   engine?.stopMusic(ctx.state !== 'running');
 }
 // 0 menu and rest, 1 flying, 2 swarm or boss, 3 overdrive

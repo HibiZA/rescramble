@@ -6,7 +6,7 @@ const { tanh, sin, PI, min, max, floor } = Math;
 const seed = (id, v, c) => id * 1000 + v * 10 + c + 1;
 
 // Notes the pitched samples were recorded at
-export const BASE = { chime: 72, stab: 60, bass: 36, arp: [60, 76], lead: 72, pad: 57, confirm: 48, rise: 60, horn: 60 };
+export const BASE = { chime: 72, stab: 60, bass: 36, arp: [60, 76], lead: 72, pad: 57, confirm: 48, rise: 60, horn: 60, radio: 81, curse: 48 };
 
 // ── Building blocks ──
 function blast(id, v, c, { sub = 118, floorHz = 37, body = 0.26, air = 0.3, bright = 5200, drive = 1.9 }) {
@@ -439,6 +439,203 @@ const SOUNDS = {
     const pink = () => { const w = n(); b0 = 0.99765 * b0 + w * 0.099; b1 = 0.963 * b1 + w * 0.2965; b2 = 0.57 * b2 + w * 1.0527; return (b0 + b1 + b2 + w * 0.1848) * 0.2; };
     const x = new Float32Array(total + fade);
     for (let i = 0; i < x.length; i++) x[i] = pink();
+    for (let i = 0; i < fade; i++) { const k = i / fade; x[i] = x[i] * Math.sqrt(k) + x[total + i] * Math.sqrt(1 - k); }
+    return t => x[floor(t * RATE + 0.5)];
+  }, true],
+
+  // ── Bosses, dangers and encounters ──
+  // Ice splitting: a burst of snaps, and the falling chirp that runs through a frozen lake
+  iceCrack: [4, 0.36, 2, v => c => {
+    const n = noise(seed(100, v, c)), chirp = sine(), chirp2 = sine(), tock = sine(), f = new Filter(), g = new Filter();
+    const k = 1 + (v - 1.5) * 0.11, snaps = [0, 0.014 + v * 0.004, 0.04 + v * 0.007, 0.085 - v * 0.006];
+    return t => {
+      const [u, i] = since(snaps, t), white = n();
+      const snap = (f.run(white, 2900 * k * (1 + i * 0.2), 1.3).bp * dec(u, 0.007) * 2 + g.run(white, 5200).hp * dec(u, 0.0025) * 0.8) * (1 - i * 0.17);
+      const run = chirp(glide(t, 4300, 620, 0.016) * k) * dec(t, 0.035) + chirp2(glide(t, 2600, 410, 0.024) * k) * dec(t, 0.06) * 0.7;
+      return tanh((snap + run * 0.6 + tock(glide(t, 380, 150, 0.014) * k) * dec(t, 0.03) * 0.9) * 1.5);
+    };
+  }],
+  // An icicle lets go: a snap, then a whistle that drops away
+  icicle: [3, 0.36, 1, v => () => {
+    const n = noise(seed(101, v, 0)), w = sine(), w2 = sine(), f = new Filter(), g = new Filter(), k = 1 + (v - 1) * 0.08;
+    return t => {
+      const freq = lerp(2750, 1250, min(1, t / 0.33) ** 0.8) * k, e = swell(t, 0.03, 0.13);
+      return (w(freq) * 0.6 + w2(freq * 2.01) * 0.14 + f.run(n(), freq, 5).bp * 1.3) * e + g.run(n(), 3300, 1.2).bp * dec(t, 0.005) * 1.2;
+    };
+  }],
+  // Heavy ice: the blow, the block breaking up, splinters skidding away
+  iceSmash: [3, 0.95, 2, v => c => {
+    const n = noise(seed(102, v, c)), sub = sine(), knock = sine(), f = new Filter(), g = new Filter();
+    const k = 1 + (v - 1) * 0.08, breaks = [0, 0.035 + v * 0.006, 0.08, 0.14 + v * 0.01, 0.23], splinters = crackle(seed(103, v, c), 4300 + c * 500, 7);
+    const block = metal([523, 871, 1319, 2093, 3301].map(x => x * k * (1 + c * 0.004)), [0.07, 0.06, 0.045, 0.03, 0.02], [0.5, 0.5, 0.42, 0.34, 0.24]);
+    return t => {
+      const [u, i] = since(breaks, t), white = n();
+      const blow = sub(glide(t, 165, 48, 0.04)) * dec(t, 0.12) * 1.1 + knock(glide(t, 480, 170, 0.02) * k) * dec(t, 0.05) * 0.8;
+      const crunch = (f.run(white, glide(u, 4200, 900, 0.03) * k, 0.9).bp * dec(u, 0.035) * 2.6 + g.run(white, 4800).hp * dec(u, 0.006) * 0.7) * 0.8 ** i;
+      return tanh((blow + crunch + block(t) * 0.7) * 1.4) * 0.85 + splinters(0.006 * dec(t, 0.2)) * dec(t, 0.28) * 0.8;
+    };
+  }],
+  // Lava bursts out of the ground: a deep whoomp, a boiling roar, drops that patter down
+  geyser: [3, 1.25, 2, v => c => {
+    const n = noise(seed(104, v, c)), sub = sine(), body = sine(), f = new Filter(), g = new Filter(), k = 1 + (v - 1) * 0.09;
+    const drops = crackle(seed(105, v, c), 760 + v * 90 + c * 130, 6);
+    let boil = 0.5, aim = 0.5, next = 0;
+    return t => {
+      if (t >= next) { aim = 0.5 + 0.5 * n(); next = t + 0.012 + 0.02 * (0.5 + 0.5 * n()); }
+      boil += (aim - boil) * 0.006;
+      const white = n(), e = swell(t, 0.045, 0.24);
+      const whoomp = sub(glide(t, 58, 82, 0.05) * k) * swell(t, 0.03, 0.17) + body(glide(t, 150, 310, 0.09) * k) * swell(t, 0.03, 0.09) * 0.55;
+      const roar = f.run(white, (glide(t, 2600, 480, 0.2) + 900 * boil) * k, 1).bp * e * (0.45 + 1.1 * boil) * 1.9;
+      const steam = g.run(white, 4200, 0.7).bp * swell(t, 0.09, 0.2) * 0.4;
+      return tanh((whoomp + roar + steam) * 1.4) * 0.85 + drops(0.0035 * min(1, t * 6)) * dec(t, 0.4) * 0.5;
+    };
+  }],
+  // Crystal: one bright crash that falls apart into ringing splinters
+  shatter: [3, 0.95, 2, v => c => {
+    const n = noise(seed(106, v, c)), dice = noise(seed(107, v, 0)), hp = new Filter(), f = new Filter();
+    const any = () => 0.5 + 0.5 * dice();
+    const shards = Array.from({ length: 16 }, (_, i) => {
+      const side = dice();
+      return { at: i < 4 ? i * 0.004 : 0.02 + 0.3 * any() ** 1.6, freq: 1500 * 3.6 ** any(), tau: 0.03 + 0.09 * any(), gain: (0.3 + 0.35 * any()) * (c ? 1 + side * 0.7 : 1 - side * 0.7), o: sine() };
+    });
+    return t => {
+      let ring = 0;
+      for (const s of shards) if (t >= s.at) ring += s.o(s.freq) * dec(t - s.at, s.tau) * s.gain;
+      const white = n();
+      return tanh((ring * 0.75 + hp.run(white, 3800).hp * (dec(t, 0.012) * 1.1 + dec(t, 0.08) * 0.28) + f.run(white, 1500, 1.2).bp * dec(t, 0.018) * 1.3) * 1.2);
+    };
+  }],
+  // A wall of light strikes: the contact, then a fat electric hum that settles
+  beam: [1, 1.1, 2, () => c => {
+    const n = noise(seed(108, 0, c)), a = saw(c * 0.3), b = saw(0.5), hum = pulse(c * 0.2), sub = sine(), f = new Filter(), g = new Filter(), hp = new Filter();
+    const buzz = sine();
+    return t => {
+      const p = glide(t, 330, 110, 0.035), white = n();
+      const strike = hp.run(white, 2600).hp * dec(t, 0.012) * 1.1 + sub(glide(t, 230, 55, 0.04)) * dec(t, 0.14);
+      const wall = f.run(a(p) + b(p * 1.007) + hum(p * 2.01, 0.3) * 0.6, 700 + 5200 * dec(t, 0.12), 1.5).lp * 0.55;
+      const sizzle = g.run(white, 5200, 1).bp * (0.6 + 0.4 * buzz(100)) * 0.7;
+      return tanh((strike + (wall + sizzle) * swell(t, 0.015, 0.3)) * 1.4);
+    };
+  }],
+  // Frost races across the sky: crackle that thins out over cold, ringing air
+  frost: [2, 1.15, 2, v => c => {
+    const n = noise(seed(109, v, c)), f = new Filter(), g = new Filter(), k = 1 + v * 0.06, low = sine();
+    const fine = crackle(seed(110, v, c), 5600, 5), coarse = crackle(seed(111, v, c), 2700, 8);
+    const glass = [1480, 1864, 2349, 3322].map((x, i) => [sine(i * 0.2 + c * 0.3), x * k * (1 + (c ? 1 : -1) * 0.0012 * (i + 1)), 0.34 - i * 0.05]);
+    return t => {
+      let ring = 0;
+      for (const [o, freq, gain] of glass) ring += o(freq) * gain;
+      const grow = min(1, t / 0.04) * dec(t, 0.3);
+      const rush = f.run(n(), glide(t, 7600, 1700, 0.16) * k, 1.4).bp * swell(t, 0.05, 0.16) * 1.2;
+      const snap = g.run(n(), 2400, 1).bp * dec(t, 0.008) * 1.2 + low(glide(t, 300, 120, 0.03)) * dec(t, 0.07) * 0.8;
+      return tanh((rush + snap + ring * swell(t, 0.09, 0.3) * 0.7 + (fine(0.02 * grow) + coarse(0.007 * grow)) * 0.6) * 1.2);
+    };
+  }],
+  // Armour grows back: ice creeps over the hull, plate after plate locks, the last one heavily
+  refreeze: [1, 1.7, 2, () => c => {
+    const n = noise(seed(112, 0, c)), creak = saw(c * 0.3), thud = sine(), f = new Filter(), g = new Filter(), creep = crackle(seed(113, 0, c), 3100, 6);
+    const locks = [0.3, 0.52, 0.71, 0.92], last = 3;
+    const plates = locks.map((_, i) => metal([392, 659, 1109, 1760, 2794].map(x => x * (1 + i * 0.12) * (1 + c * 0.003)), [0.12, 0.1, 0.07, 0.05, 0.03], [0.5, 0.5, 0.42, 0.3, 0.2]));
+    return t => {
+      const k = min(1, t / locks[last]), before = t < locks[last] ? 1 : dec(t - locks[last], 0.03);
+      const strain = f.run(creak(lerp(70, 160, k) * (1 + 0.1 * n())), 700 + 1500 * k, 4).bp * k * before * 0.5;
+      const growth = (creep(0.004 + 0.02 * k) * 0.6 + g.run(n(), 1800 + 3800 * k, 2).bp * 0.35) * min(1, t * 8) * (0.4 + 0.6 * k) * before;
+      if (t < locks[0]) return tanh((strain + growth) * 1.2);
+      const [u, i] = since(locks, t), heavy = i === last ? 1.5 : 0.75;
+      const shut = (plates[i](u) * 0.7 + thud(glide(u, 240, i === last ? 52 : 95, 0.03)) * dec(u, i === last ? 0.16 : 0.06) + n() * dec(u, 0.004) * 0.5) * heavy * min(1, u * 1500);
+      return tanh((strain + growth + shut) * 1.2);
+    };
+  }],
+  // One glass note is pulled apart into three: down to the left, straight on, up to the right
+  mirrorSplit: [1, 1.5, 2, () => c => {
+    const n = noise(seed(114, 0, c)), hp = new Filter(), split = 0.1;
+    const side = c ? [0.25, 0.7, 1] : [1, 0.7, 0.25], a = [sine(), sine(), sine()], m = [sine(), sine(), sine()], b = [sine(0.2), sine(0.4), sine(0.6)];
+    return t => {
+      const k = t < split ? 0 : 1 - dec(t - split, 0.11);
+      let s = 0;
+      for (let i = 0; i < 3; i++) {
+        const freq = 880 * 2 ** ((i - 1) * k * 7 / 12) * (1 + 0.006 * k * sin(t * (31 + i * 7)));
+        s += (a[i](freq, m[i](freq * 2.76) * 1.6 * dec(t, 0.25)) + b[i](freq * 3.01) * 0.25 * dec(t, 0.2)) * side[i];
+      }
+      const crack = hp.run(n(), 4200).hp * (dec(t, 0.006) + (t < split ? 0 : dec(t - split, 0.02) * 0.7));
+      return tanh((s * 0.55 * min(1, t * 400) * dec(t, 0.36) + crack * 0.8) * 1.2);
+    };
+  }],
+  // The engine chokes, a valve clunks over, and it runs again
+  reserve: [1, 0.86, 2, () => c => {
+    const n = noise(seed(115, 0, c)), cough = saw(c * 0.2), a = saw(c * 0.35), b = saw(0.6), bolt = sine(), f = new Filter(), g = new Filter();
+    const coughs = [0, 0.085, 0.15], valve = 0.27, back = 0.36, fade = 0.17;
+    const plate = metal([233, 466, 739, 1244, 1865].map(x => x * (1 + c * 0.002)), [0.09, 0.07, 0.05, 0.03, 0.02], [0.6, 0.55, 0.45, 0.3, 0.2]);
+    return t => {
+      const [u, i] = since(coughs, t), s = t - valve, r = t - back;
+      const choke = tanh((f.run(cough(glide(u, 104 - i * 14, 46, 0.035)) + n() * 0.75, glide(u, 2300, 300, 0.025), 1).lp * 1.6) * 1.5) * swell(u, 0.005, 0.022) * (0.95 - i * 0.18);
+      const clunk = s < 0 ? 0 : (bolt(glide(s, 260, 62, 0.025)) * dec(s, 0.06) * 1.1 + plate(s) * 0.7 + n() * dec(s, 0.004) * 0.5) * min(1, s * 2000);
+      const pitch = glide(max(0, r), 52, 138, 0.09);
+      const run = r < 0 ? 0 : g.run(a(pitch * (1 + c * 0.007)) + b(pitch * 1.5), 350 + 2600 * swell(r, 0.1, 0.2), 1.2).lp * 0.8 * swell(r, 0.07, fade);
+      return tanh((choke + clunk + run) * 1.3);
+    };
+  }],
+  // Someone calls for help on a bad line: two tones in turn, between two bursts of static
+  radio: [1, 1.35, 2, () => c => {
+    const n = noise(seed(116, 0, c)), a = pulse(), b = sine(), f = new Filter(), g = new Filter(), h = new Filter(), pops = crackle(seed(117, 0, c), 1900, 2);
+    const f0 = hz(BASE.radio), from = 0.12, each = 0.15, to = from + each * 6;
+    let fade = 1, aim = 1, next = 0;
+    return t => {
+      if (t >= next) { aim = 0.62 + 0.38 * n(); next = t + 0.03 + 0.05 * (0.5 + 0.5 * n()); }
+      fade += (aim - fade) * 0.002;
+      const i = floor((t - from) / each), u = (t - from) - i * each, on = t >= from && t < to;
+      const gate = on ? min(1, u / 0.004) * min(1, (each - u) / 0.008) : 0, freq = f0 * (i % 2 ? 2 ** (-5 / 12) : 1);
+      const call = h.run(a(freq, 0.4) * 0.5 + b(freq) * 0.7, 1500, 0.9).bp * gate * fade * 1.5;
+      const open = t < from ? swell(t, 0.01, 0.09) : 0, shut = t < to ? 0 : dec(t - to, 0.05);
+      const hiss = g.run(f.run(n(), 900).hp, 3000).lp * (open + shut * 0.9 + (on ? 0.12 : 0));
+      return tanh((call + hiss + pops(0.0025) * (t < to ? 0.5 : shut * 0.5)) * 1.5);
+    };
+  }],
+  // A pressure door: the seal hisses, the leaf slides, and it stops against the frame
+  door: [1, 0.95, 2, () => c => {
+    const n = noise(seed(118, 0, c)), motor = pulse(c * 0.2), bolt = sine(), f = new Filter(), g = new Filter(), stop = 0.5;
+    const plate = metal([147, 311, 523, 880].map(x => x * (1 + c * 0.003)), [0.16, 0.12, 0.08, 0.05], [0.5, 0.5, 0.35, 0.2]);
+    return t => {
+      const s = t - stop, moving = min(1, max(0, t - 0.1) * 12) * (s < 0 ? 1 : dec(s, 0.015));
+      const seal = f.run(n(), glide(t, 5200, 2100, 0.1), 0.9).bp * swell(t, 0.015, 0.1) * 0.9;
+      const slide = g.run(motor(lerp(72, 118, min(1, t / stop)), 0.35) * 0.7 + n() * 0.35, 520, 1.3).bp * moving * 0.6;
+      const hit = s < 0 ? 0 : (bolt(glide(s, 150, 55, 0.03)) * dec(s, 0.09) + plate(s) * 0.45 + n() * dec(s, 0.005) * 0.3) * min(1, s * 1500);
+      return tanh((seal + slide + hit) * 1.2);
+    };
+  }],
+  // A boot on a steel floor
+  step: [4, 0.2, 1, v => () => {
+    const n = noise(seed(119, v, 0)), heel = sine(), f = new Filter(), k = 1 + (v - 1.5) * 0.07, sole = 0.045 + v * 0.004;
+    const floorPlate = metal([287 * k, 541 * k, 902 * k], [0.05, 0.035, 0.02], [0.4, 0.3, 0.18]);
+    return t => {
+      const u = t < sole ? t : t - sole, soft = t < sole ? 1 : 0.5;
+      return tanh((heel(glide(t, 210, 85, 0.015) * k) * dec(t, 0.03) + f.run(n(), 1100 * k, 0.9).bp * dec(u, 0.009) * 1.2 * soft + floorPlate(t) * 0.5) * 1.3);
+    };
+  }],
+  // Velvet that turns: a warm fifth breathes in, then sags until it rubs against itself
+  curse: [1, 2.5, 2, () => c => {
+    const f0 = hz(BASE.curse), n = noise(seed(120, 0, c)), low = sine(), ma = sine(), lp = new Filter(), v1 = new Filter(), v2 = new Filter(), beat = sine();
+    const o = [saw(0.1 + c * 0.2), saw(0.5), saw(0.8 - c * 0.2), saw(0.3)], bell = sine(c * 0.2), mb = sine();
+    return t => {
+      const turn = t < 0.7 ? 0 : 1 - dec(t - 0.7, 0.35), wide = 1 + (c ? 1 : -1) * (0.002 + 0.004 * turn), vib = 1 + 0.004 * sin(t * 27) * min(1, t);
+      // Root, fifth to tritone, octave to flat ninth
+      const s = o[0](f0 * wide) + o[1](f0 / 2) * 0.5 + o[2](f0 * 1.4983 * 2 ** (-turn / 12) * vib) * 0.8 + o[3](f0 * 2 * 2 ** (turn / 12) * vib / wide) * 0.6;
+      const warm = lp.run(s * 0.32, 340 + 1100 * swell(t, 0.5, 0.7), 0.9).lp + low(f0 / 2, ma(f0 / 2) * 1.2) * 0.4;
+      const air = n(), sigh = glide(t, 620, 1050, 0.5); // a breath with two resonances, close to a voice
+      const breath = (v1.run(air, sigh, 6).bp + v2.run(air, sigh * 2.3, 7).bp * 0.6) * swell(t, 0.45, 0.4) * 1.1;
+      const chime = bell(f0 * 8 * 2 ** (-turn / 12), mb(f0 * 11.26) * (0.8 + turn)) * swell(t, 0.02, 0.5) * 0.22;
+      const heart = beat(58) * (dec(max(0, t - 0.02), 0.09) * min(1, t * 60) + (t > 0.72 ? dec(t - 0.72, 0.12) * min(1, (t - 0.72) * 90) : 0)) * 0.5;
+      return tanh((warm * swell(t, 0.42, 0.62) + breath + chime + heart) * 1.3);
+    };
+  }],
+  // Looping sand on the hull: grains that come in waves; the end fades into the start
+  grit: [1, 3, 2, () => c => {
+    const total = 3 * RATE, fade = 4800, x = new Float32Array(total + fade);
+    const fine = crackle(seed(121, 0, c), 6200, 1.6), coarse = crackle(seed(122, 0, c), 3300, 3);
+    for (let i = 0; i < x.length; i++) {
+      const a = i / total * PI * 2, wave = 0.5 + 0.3 * sin(a * 3 + c) + 0.2 * sin(a * 7 + 2 * c);
+      x[i] = tanh((fine(0.03 * wave) + coarse(0.006 * wave) * 0.8) * 0.5);
+    }
     for (let i = 0; i < fade; i++) { const k = i / fade; x[i] = x[i] * Math.sqrt(k) + x[total + i] * Math.sqrt(1 - k); }
     return t => x[floor(t * RATE + 0.5)];
   }, true],

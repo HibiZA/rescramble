@@ -3,7 +3,10 @@
 
 import { spawnEnemies, updateGround } from './level.js';
 import { updateShortcut } from './shortcut.js';
-import { updatePlayer, updateEnemies, updateBoss, updateBullets, updateHazards } from './physics.js';
+import { updatePlayer, updateEnemies, updateBullets, updateHazards } from './physics.js';
+import { updateBoss } from './bosses.js';
+import { updateDangers } from './dangers.js';
+import { updateEncounter } from './encounters.js';
 import { updateCombat } from './combat.js';
 import { updateWorldObjects } from './worldobjects.js';
 import { updateEffects } from './effects.js';
@@ -17,7 +20,9 @@ export function stepWorld(world, players, coopMode) {
   world.bullets.forEach(remember);
   world.hazards.forEach(remember);
   world.powerups.forEach(remember);
-  if (world.boss) remember(world.boss);
+  if (world.boss) { remember(world.boss); if (world.boss.images) world.boss.images.forEach(remember); }
+  if (world.dangers.length) world.dangers.forEach(remember);
+  if (world.encounter && world.encounter.ally) remember(world.encounter.ally);
 
   // Hit-stop: freeze frames on big impacts
   if (world.hitStop > 0) { world.hitStop--; return; }
@@ -32,6 +37,7 @@ export function stepWorld(world, players, coopMode) {
   updateBoss(world, players);
   updateBullets(world, players);
   updateHazards(world, players);
+  if (!world.tunnel) { updateDangers(world, players); updateEncounter(world, players); }
   updateCombat(world, players);
   updateWorldObjects(world.worldObjects, world.difficulty);
   updateEffects();

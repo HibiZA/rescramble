@@ -1,7 +1,7 @@
 import { WORLD_W, WORLD_ALT, PLAYER_Y, BACK_Y, C } from './constants.js';
 import {
-  PLAYER, ENEMY_BULLET, FUEL, BOSS, ENEMIES, DAMAGE,
-  GRAZE, ROLL, SHORTCUT, ABILITY, OVERDRIVE, TELEGRAPH, PACING, RUN, SKILL,
+  PLAYER, ENEMY_BULLET, FUEL, CURSE, BOSS, ENEMIES, DAMAGE,
+  GRAZE, ROLL, SHORTCUT, ABILITY, OVERDRIVE, TELEGRAPH, PACING, SKILL, DANGER, ENCOUNTER,
 } from './gameconfig.js';
 import { createBullet, createPowerUp, createEnemy, SHIPS } from './entities.js';
 import { keys, touch, mouse, queued, clearQueued } from './input.js';
@@ -9,23 +9,27 @@ import { spawnParticles, spawnExplosion, spawnRing, spawnPopup } from './effects
 import {
   sfxShoot, sfxRocket, sfxExplosion, sfxPowerup, sfxBomb, sfxFuelWarning, sfxFuelPickup,
   sfxBossExplosion, resetBossDeathPitch, sfxGraze, sfxDenied, sfxOverdrive, sfxOverdriveBeep,
-  sfxRoll, sfxPerfect, sfxSalvage, sfxCharge, sfxArmorHit, sfxEnemyShoot, sfxFlyby, sfxLock, setMusicIntensity,
+  sfxRoll, sfxPerfect, sfxSalvage, sfxReserve, sfxCharge, sfxArmorHit, sfxEnemyShoot, sfxFlyby, sfxLock, setMusicIntensity,
 } from './audio.js';
 import { scaleEnemy, enterRest } from './level.js';
 import {
-  isInvulnerable, centerX, centerY, centerOf, distance, heard, comboMult, holdCombo, addScore, nearestPlayer,
+  isInvulnerable, centerX, centerY, centerOf, distance, heard, comboMult, holdCombo, breakCombo, addScore, nearestPlayer,
   damageEnemy, damageBoss, killEnemy, explode, zap, hurtPlayer, destroyPlayer,
 } from './combat.js';
 import { pickWeaponKind, dropSalvage, resetDrops } from './drops.js';
 import { routeValue } from './routes.js';
 import { TUNNEL_X, TUNNEL_ALT } from './shortcut.js';
+import { hittable, hitImage, shootAt } from './bosses.js';
+import { crystalHit, mobility } from './dangers.js';
 import { shotDamageMult } from './upgrades.js';
+import { shieldLimit } from './skills.js';
 
 // ── Abilities ──
 export function abilityCost(world) {
   return ABILITY.fuelCost * (world.mods.reactor ? 0.5 : 1);
 }
 export function canAffordAbility(player, world) {
+  if (world.mods.unstable) return player.abilityWait <= 0 || player.bombs > 0;
   return player.bombs > 0 || player.fuel >= abilityCost(world) + ABILITY.fuelReserve;
 }
 
@@ -35,10 +39,11 @@ export function activateAbility(player, world, players) {
   const at = centerOf(player), { x, y, alt } = at;
   if (!canAffordAbility(player, world)) {
     sfxDenied();
-    world.notice = { text: 'NOT ENOUGH FUEL', color: '#ff5560', timer: 50 };
+    world.notice = { text: world.mods.unstable ? 'CORE NOT READY' : 'NOT ENOUGH FUEL', color: '#ff5560', timer: 50 };
     return;
   }
-  if (player.bombs > 0) player.bombs--;
+  if (world.mods.unstable && player.abilityWait <= 0) player.abilityWait = CURSE.unstableCooldown;
+  else if (player.bombs > 0) player.bombs--;
   else {
     player.fuel -= abilityCost(world);
     world.notice = { text: `-${Math.round(abilityCost(world) / player.maxFuel * 100)}% FUEL`, color: '#ffc53d', timer: 50 };
@@ -53,12 +58,17 @@ export function activateAbility(player, world, players) {
     case 'EMP BLAST': {
       // Destroy all enemy shots + damage all enemies for 2
       for (let i = 0; i < 3; i++) spawnRing(x, y - 60 - i * 150, alt, 520, i % 2 ? '#ffffff' : '#5ab8ff', 26 + i * 8);
+      const shots = world.bullets.reduce((n, b) => n + (b.owner === 'enemy' ? 1 : 0), 0);
+      if (world.skills.recycler) player.fuel = Math.min(player.maxFuel, player.fuel + Math.min(SKILL.recyclerMax, shots * SKILL.recyclerFuel));
+      if (world.skills.blackout) { world.blackout = SKILL.blackoutFrames; for (const e of world.enemies) e.charge = 0; }
+      world.dangers = world.dangers.filter(d => d.type !== 'frost');
       world.bullets = world.bullets.filter(b => {
         if (b.owner !== 'enemy') return true;
         spawnParticles(b.x, b.y, b.alt, '#5ab8ff', 3, 2);
         return false;
       });
       for (const e of [...world.enemies]) if (e.alive) damageEnemy(world, players, e, strong ? 6 : 2, player);
+      damageBoss(world, (strong ? 24 : 8) * (1 + world.sector), at);
       break;
     }
     case 'SONIC DASH':
@@ -77,6 +87,7 @@ export function activateAbility(player, world, players) {
       for (let i = 0; i < n; i++) {
         const a = i / 20 * Math.PI * 2 * 3, r = 0.3 + i * 2.2 / n;
         world.bullets.push(createBullet(x, y - 10, alt, Math.cos(a) * r, -PLAYER.bulletSpeed, Math.sin(a) * r, 'player', 3));
+        if (world.skills.hotLoad) Object.assign(world.bullets[world.bullets.length - 1], { pierce: 9, fire: true });
       }
       spawnRing(x, y - 80, alt, 260, '#ff5560', 24);
       break;
@@ -112,7 +123,7 @@ export function updatePlayer(p, world, coopMode, players) {
   const effect = world.bombEffect;
   const dashing = effect && effect.type === 'sonic_dash' && effect.playerId === p.id && effect.timer > 0;
   const speed = (PLAYER.baseSpeed + (p.speedBoost > 0 || p.overdrive > 0 ? PLAYER.speedBoostAmount : 0))
-    * (p.speedMult || 1) * (dashing ? 2 : 1);
+    * (p.speedMult || 1) * (dashing ? 2 : 1) * mobility(p);
 
   if (p.id === 0) {
     if (keys['KeyA']) ix = -1;
@@ -159,16 +170,18 @@ export function updatePlayer(p, world, coopMode, players) {
   const dash = p.rollTimer > ROLL.frames / 2 && Math.sign(ix) === p.rollDir ? ROLL.dash : 1;
   p.vx += (ix * speed * dash - p.vx) * PLAYER.steer;
   p.valt += (ia * speed * 0.85 - p.valt) * PLAYER.steer;
-  let x = clamp(p.x + p.vx, 8, WORLD_W - 8 - p.w), alt = clamp(p.alt + p.valt, 18, WORLD_ALT - 14);
+  const wind = world.tunnel ? 0 : world.weather.wind;
+  let x = clamp(p.x + p.vx + wind, 8, WORLD_W - 8 - p.w), alt = clamp(p.alt + p.valt, 18, WORLD_ALT - 14);
   if (world.tunnel) { // round walls
     const dx = x + p.w / 2 - TUNNEL_X, da = alt - TUNNEL_ALT, r = Math.hypot(dx, da);
     if (r > SHORTCUT.tunnelRadius) { x -= dx * (1 - SHORTCUT.tunnelRadius / r); alt -= da * (1 - SHORTCUT.tunnelRadius / r); }
   }
-  p.vx = x - p.x; p.valt = alt - p.alt;
+  p.vx = x - p.x - wind; p.valt = alt - p.alt; // its own speed: the wind must not build up in it
   p.x = x; p.alt = alt;
 
   if (p.fireCooldown > 0) p.fireCooldown--;
   if (p.rocketCooldown > 0) p.rocketCooldown--;
+  if (p.abilityWait > 0 && !world.bombEffect) p.abilityWait--; // the core only cools once the effect is over
   p.droneAngle += 0.045;
   updateLock(p, world);
   if (fire) fireWeapons(p, world);
@@ -219,13 +232,19 @@ function updateLock(p, world) {
     if (s < score) { score = s; best = e; }
   };
   for (const e of world.enemies) if (e.alive) consider(e);
-  if (world.boss && world.boss.alive) consider(world.boss);
+  if (world.boss && world.boss.images && world.boss.phase === 'strike') world.boss.images.forEach(o => o.gone <= 0 && consider(o)); // the assist cannot tell them apart either
+  else if (hittable(world.boss)) consider(world.boss);
   if (best && best !== p.lock) sfxLock();
   p.lock = best;
 }
 
 export function dronePosition(p) {
   return { x: centerX(p) + 46 + Math.cos(p.droneAngle) * 7, y: centerY(p) - 36, alt: p.alt + 16 + Math.sin(p.droneAngle) * 8 };
+}
+
+// The pilot you rescued keeps to the other side
+export function escortPosition(p) {
+  return { x: centerX(p) - 58 + Math.sin(p.droneAngle * 0.8) * 6, y: centerY(p) - 20, alt: p.alt + 10 + Math.cos(p.droneAngle * 0.8) * 8 };
 }
 
 // Spread adds pairs of shots: sideways, then up and down, then diagonal
@@ -252,6 +271,7 @@ function fireWeapons(p, world) {
       shoot(x, y, p.alt, dx, da, 1);
       shoot(x, y, p.alt, -dx, -da, -1);
     }
+    if (world.escort) { const d = escortPosition(p); shoot(d.x, d.y, d.alt, 0, 0, 0); const b = world.bullets[world.bullets.length - 1]; b.target = p.lock; b.damage = ENCOUNTER.escortDamage * (1 + world.sector); b.pierce = 0; }
     if (world.mods.wingman) { const d = dronePosition(p); shoot(d.x, d.y, d.alt, 0, 0, 0); world.bullets[world.bullets.length - 1].target = p.lock; }
 
     sfxShoot();
@@ -259,7 +279,8 @@ function fireWeapons(p, world) {
     // Rapid: LV0=normal, LV1=half cooldown, LV2=third cooldown
     let rate = 1 + (p.rapidLevel || 0) + (p.overdrive > 0 ? 1 : 0);
     if (world.mods.adrenaline) rate *= 1 + 0.12 * (comboMult(world) - 1);
-    p.fireCooldown = Math.max(2, Math.floor(PLAYER.fireRate / rate));
+    // Whole ticks, except for Redline: it carries the rest over, so 50% faster is exactly that
+    p.fireCooldown = Math.min(0, p.fireCooldown) + Math.max(2, Math.floor(PLAYER.fireRate / rate)) / (world.mods.redline ? CURSE.redlineRate : 1);
   }
   // Rockets: separate slower cooldown (3x bullet rate)
   const launch = () => {
@@ -280,11 +301,12 @@ function burnFuel(p, world) {
   } else if (p.overdrive <= 0) {
     const burnExtra = Math.max(0, world.difficulty - FUEL.burnRateScaleStart) * FUEL.burnRateScale;
     const rest = world.phase === 'rest' ? PACING.restFuelMult : 1;
-    p.fuel -= (FUEL.burnRate + burnExtra) * (p.fuelBurnMult || 1.0) * rest * routeValue(world, 'burn');
+    p.fuel -= (FUEL.burnRate + burnExtra) * (p.fuelBurnMult || 1.0) * rest * routeValue(world, 'burn') * (world.mods.redline ? CURSE.redlineBurn : 1);
   }
   if (p.fuel <= 0) {
     p.fuel = 0;
-    destroyPlayer(world, p, 'OUT OF FUEL');
+    if (p.lives > 1) reserveTank(p, world);
+    else destroyPlayer(world, p, 'OUT OF FUEL');
     return;
   }
   if (p.fuel / p.maxFuel < FUEL.warningThreshold) {
@@ -293,6 +315,18 @@ function burnFuel(p, world) {
   } else {
     p._fuelWarnTimer = 0;
   }
+}
+
+// Running dry costs a life, like any other mistake
+function reserveTank(p, world) {
+  p.lives--;
+  p.fuel = p.maxFuel * FUEL.reserve;
+  p.invincibleTimer = Math.max(p.invincibleTimer, PLAYER.invincFrames * (world.skills.ghost ? 2 : 1));
+  breakCombo(world);
+  world.hurtFlash = 24;
+  world.shake = Math.max(world.shake, 6);
+  world.notice = { text: 'RESERVE TANK: -1 LIFE', color: '#ffc53d', timer: 100 };
+  sfxReserve();
 }
 
 const POWERUP_LABEL = {
@@ -313,7 +347,7 @@ function collectPowerups(p, world) {
       case 'rocket': p.hasRocket = true; break;
       case 'rapid': p.rapidLevel = Math.min((p.rapidLevel || 0) + 1, PLAYER.rapidMaxLevel); break;
       case 'speed': p.speedBoost = PLAYER.speedBoostDuration; break;
-      case 'shield': p.shieldHP = Math.min(p.shieldHP + 3, PLAYER.shieldMax); break;
+      case 'shield': p.shieldHP = Math.min(p.shieldHP + 3, shieldLimit(world)); break;
       case 'bomb': p.bombs = Math.min(p.bombs + 1, 5); break;
       case 'overdrive': startOverdrive(p, world); continue;
       case 'fuel': p.fuel = Math.min(p.fuel + FUEL.fuelPickupAmount, p.maxFuel); sfxFuelPickup(); break;
@@ -342,6 +376,7 @@ function overlap(a, b, extra = 0) {
 export function updateEnemies(world, players) {
   if (world.bombEffect && --world.bombEffect.timer <= 0) world.bombEffect = null;
   const isFrozen = world.bombEffect && world.bombEffect.type === 'void';
+  if (world.blackout > 0) world.blackout--;
   const hunter = players.find(p => p.alive && p.overdrive > 0);
 
   for (const e of [...world.enemies]) {
@@ -479,13 +514,8 @@ function updateMine(world, players, e, slow) {
   }
 }
 
-// Fire a shot that will cross the player's position at (x, alt)
-function shootAt(world, from, x, alt, speed) {
-  const t = Math.max(20, (PLAYER_Y + 15 - from.y) / speed);
-  world.bullets.push(createBullet(from.x, from.y, from.alt, (x - from.x) / t, speed, (alt - from.alt) / t, 'enemy'));
-}
-
 function enemyFire(world, players, e) {
+  if (world.blackout > 0) return;
   if (e.y > PLAYER_Y - ENEMY_BULLET.minRange) { e.charge = 0; return; }
   e.fireCooldown--;
   // Wind-up: the muzzle glows brighter until the shot leaves
@@ -496,148 +526,13 @@ function enemyFire(world, players, e) {
   e.charge = 0;
   const target = nearestPlayer(players, centerX(e));
   const from = { x: centerX(e), y: e.y + e.h, alt: e.alt };
-  const miss = () => (Math.random() - 0.5) * 2 * ENEMY_BULLET.aimError;
+  const blur = 1 + world.weather.strength * (DANGER.storm.aimBlur - 1); // nobody sees well in a sandstorm
+  const miss = () => (Math.random() - 0.5) * 2 * ENEMY_BULLET.aimError * blur;
   const speed = Math.min(ENEMY_BULLET.maxSpeed, ENEMY_BULLET.speed + world.difficulty * ENEMY_BULLET.speedPerLevel) * routeValue(world, 'shotSpeed');
   const lead = world.difficulty >= ENEMY_BULLET.leadFrom ? Math.random() * 28 : 0; // frames of movement to anticipate
   const x = clamp(centerX(target) + target.vx * lead, 10, WORLD_W - 10) + miss(), alt = clamp(target.alt + target.valt * lead, 10, WORLD_ALT) + miss();
   for (const off of e.enemyType === 'big' ? [-70, 0, 70] : [0]) shootAt(world, from, x + off, alt, speed);
   sfxEnemyShoot(heard(from.x, from.y));
-}
-
-// ── Update Boss ──
-export function updateBoss(world, players) {
-  const boss = world.boss;
-  if (!boss) return;
-  if (boss.dying) { updateBossDeath(world, players, boss); return; }
-  if (world.bombEffect && world.bombEffect.type === 'void') return;
-
-  boss.animTimer += 0.04;
-
-  // Entry: descend out of the haze
-  if (!boss.entered) {
-    boss.y += 1.8;
-    if (boss.y >= boss.targetY) { boss.y = boss.targetY; boss.entered = true; }
-    return;
-  }
-
-  const target = nearestPlayer(players, centerX(boss));
-  const enraged = boss.hp / boss.maxHp < BOSS.enrageBelow;
-
-  // Patrol between attacks, hold still while committing to one
-  if (boss.phase === 'idle' || boss.phase === 'recover') {
-    const k = boss.phase === 'recover' ? 0.35 : enraged ? 2 : 1.5;
-    boss.drift = (boss.drift || 0) + 0.013 * k;
-    const x = WORLD_W / 2 - boss.w / 2 + Math.sin(boss.drift) * 110, alt = WORLD_ALT / 2 + 12 + Math.sin(boss.drift * 1.7) * 38;
-    boss.x += (x - boss.x) * 0.05;
-    boss.alt += (alt - boss.alt) * 0.05;
-  }
-
-  boss.phaseTimer--;
-  const from = { x: centerX(boss), y: boss.y + boss.h, alt: boss.alt };
-
-  switch (boss.phase) {
-    case 'idle':
-      if (boss.phaseTimer <= 0) {
-        const attacks = boss.tier >= 2 ? ['spread', 'aimed', 'ring'] : ['spread', 'aimed'];
-        boss.attack = attacks[boss.attackNum++ % attacks.length];
-        setBossPhase(boss, 'windup', BOSS.windup[boss.attack]);
-        sfxCharge(boss.attack, boss.phaseTimer / 60, heard(from.x, from.y));
-      }
-      break;
-    case 'windup':
-      // Tracks you, then locks shortly before firing
-      if (boss.phaseTimer > BOSS.aimLockFrames) { boss.aimX = centerX(target); boss.aimAlt = target.alt; }
-      if (boss.phaseTimer <= 0) setBossPhase(boss, 'strike', boss.attack === 'ring' ? 46 : 42);
-      break;
-    case 'strike':
-      bossStrike(world, boss, from);
-      if (boss.phaseTimer <= 0) {
-        setBossPhase(boss, 'recover', BOSS.recoverFrames);
-        // Vents a fuel cell every time its core opens, so a careful fight can be won
-        world.powerups.push(createPowerUp(60 + Math.random() * (WORLD_W - 120), from.y, 60 + Math.random() * 130, 'fuel'));
-      }
-      break;
-    case 'recover':
-      if (boss.phaseTimer <= 0) setBossPhase(boss, 'idle', enraged ? BOSS.idleFrames / 2 : BOSS.idleFrames);
-      break;
-  }
-}
-
-function setBossPhase(boss, phase, frames) {
-  boss.phase = phase;
-  boss.phaseTimer = boss.phaseLength = frames;
-}
-
-// Where each shot of an attack will cross the player's plane. Also used to draw the warning.
-export function bossPattern(boss, wave) {
-  const { aimX, aimAlt } = boss;
-  if (boss.attack === 'spread') {
-    // A flat wall to fly over or under, then an upright one to slide past
-    const n = BOSS.wallShots + (boss.tier - 1) * 2;
-    return Array.from({ length: n }, (_, i) => {
-      const k = i / (n - 1);
-      return wave % 2 === 0 ? { x: 10 + k * (WORLD_W - 20), alt: aimAlt } : { x: aimX, alt: 6 + k * (WORLD_ALT - 12) };
-    });
-  }
-  if (boss.attack === 'aimed') return [[-17, -10], [17, -10], [0, 17]].map(([x, a]) => ({ x: aimX + x, alt: aimAlt + a }));
-  // A hoop: stay inside. The second one has a shot down the middle.
-  const n = BOSS.hoopShots, points = wave % 2 === 0 ? [] : [{ x: aimX, alt: aimAlt }];
-  const R = BOSS.hoopRadius * (wave % 2 === 0 ? 1 : 1.25);
-  for (let i = 0; i < n; i++) {
-    const a = i / n * Math.PI * 2;
-    points.push({ x: aimX + Math.cos(a) * R, alt: aimAlt + Math.sin(a) * R });
-  }
-  return points;
-}
-
-function bossStrike(world, boss, from) {
-  const t = boss.phaseLength - boss.phaseTimer - 1; // frames into the strike
-  const every = boss.attack === 'aimed' ? (boss.tier >= 3 ? 7 : 10) : boss.attack === 'ring' ? 44 : 28 / boss.tier + 7;
-  if (t % Math.round(every) !== 0) return;
-  const wave = t / Math.round(every);
-  const speed = ENEMY_BULLET.speed * (boss.attack === 'aimed' ? 1.35 : 0.95) * routeValue(world, 'shotSpeed');
-  for (const p of bossPattern(boss, wave)) shootAt(world, from, p.x, p.alt, speed);
-  sfxEnemyShoot(heard(from.x, from.y));
-}
-
-// Rising-pitch explosions over 2 seconds
-function updateBossDeath(world, players, boss) {
-  boss.deathTimer--;
-  // Drift to the middle of the canyon, sinking
-  boss.x += (WORLD_W / 2 - boss.w / 2 - boss.x) * 0.05;
-  boss.alt += (WORLD_ALT * 0.42 - boss.alt) * 0.03;
-  const interval = boss.deathTimer > 60 ? 10 : boss.deathTimer > 30 ? 6 : 3;
-  if (boss.deathTimer % interval === 0) {
-    const colors = ['#ff44ff', '#ffee44', '#ff3355', '#ffffff'];
-    spawnExplosion(boss.x + Math.random() * boss.w, boss.y + boss.h, boss.alt + (Math.random() - 0.5) * boss.vh * 1.6, 70 + Math.random() * 40, colors[Math.random() * colors.length | 0]);
-    sfxBossExplosion(heard(centerX(boss), boss.y));
-    world.shake = Math.max(world.shake, 3);
-  }
-  if (boss.deathTimer > 0) return;
-
-  const x = centerX(boss), y = centerY(boss), { alt } = boss;
-  for (let i = 0; i < 5; i++) {
-    spawnExplosion(boss.x + Math.random() * boss.w, y + Math.random() * 60, alt + (Math.random() - 0.5) * boss.vh * 2, 190, i % 2 ? '#ffb347' : '#ff44ff');
-  }
-  spawnRing(x, y, alt, 700, '#ffe14d', 55);
-  spawnRing(x, y, alt, 420, '#ff44ff', 40);
-  world.screenFlash = 20;
-  world.shake = 14;
-  sfxBossExplosion();
-  sfxBomb();
-  resetBossDeathPitch();
-  const scorer = players.find(p => p.alive) || players[0];
-  const points = addScore(world, scorer, boss.score);
-  spawnPopup(`+${points}`, x, y, alt, '#ffe14d', 34);
-  world.enemiesKilled += 10;
-  world.powerups.push(createPowerUp(x, y, alt, pickWeaponKind(scorer)));
-  // Salvage bursts out of the wreck in a wide ring
-  for (let i = 0; i < RUN.bossChunks; i++) {
-    const a = i / RUN.bossChunks * Math.PI * 2;
-    dropSalvage(world, WORLD_W / 2 + Math.cos(a) * 120, y - 20 * (i % 3), WORLD_ALT / 2 + Math.sin(a) * 70, RUN.bossChunkMult, true);
-  }
-  world.boss = null;
-  enterRest(world, true);
 }
 
 // ── Update Hazards (unkillable obstacles) ──
@@ -709,6 +604,7 @@ export function updateBullets(world, players) {
     if (!b.alive) continue;
     b.age++;
     if (b.target) steer(world, b);
+    if (world.dangers.length && crystalHit(world, players, b)) { b.alive = false; continue; }
     b.x += b.vx;
     b.y += b.vy;
     b.alt += b.valt;
@@ -720,9 +616,20 @@ export function updateBullets(world, players) {
       if (wallY !== null && b.y >= wallY && b.y - b.vy < wallY) {
         b.alive = false;
         spawnParticles(b.x, b.y, b.alt, '#44ffaa', 3, 2);
+        if (world.skills.bulwark) {
+          const lead = players.find(p => p.alive), back = createBullet(b.x, wallY - 4, b.alt, -b.vx, -PLAYER.bulletSpeed, -b.valt, 'player', 3 * (lead ? shotDamageMult(world, lead) : 1));
+          back.homing = back.reflected = true;
+          back.target = world.enemies.find(e => e.alive && e.y > 0 && e.y < wallY - 60) || (hittable(world.boss) ? world.boss : null);
+          world.bullets.push(back);
+        }
         continue;
       }
       if (b.y > BACK_Y) { b.alive = false; continue; }
+      if (world.mods.lodestone && b.y < PLAYER_Y - 90) { // the curse: they come looking for you
+        const p = nearestPlayer(players, b.x), t = Math.max(8, (PLAYER_Y - b.y) / b.vy);
+        b.vx += clamp((centerX(p) - b.x) / t - b.vx, -CURSE.lodePull, CURSE.lodePull);
+        b.valt += clamp((p.alt - b.alt) / t - b.valt, -CURSE.lodePull, CURSE.lodePull);
+      }
       const plane = PLAYER_Y + 15;
       if (b.y >= plane && b.y - b.vy < plane) enemyBulletCrosses(world, players, b);
     }
@@ -785,17 +692,22 @@ function playerBulletHits(world, players, b, status) {
       return;
     }
     if (b.pierce > 0) { b.pierce--; b.last = e; } else b.alive = false;
-    damageEnemy(world, players, e, b.damage, scorer, b.depth ? { ...status, depth: b.depth } : status);
+    damageEnemy(world, players, e, b.damage, scorer, b.depth || b.fire ? { ...status, fire: status.fire || b.fire, depth: b.depth } : status);
     if (e.alive) spawnParticles(x, y, alt, '#ffffff', 2, 2.5);
     if (!b.alive) return;
   }
 
-  const boss = world.boss;
-  if (b.alive && boss && boss.alive && y < boss.y + boss.h && y > boss.y - 20
-    && x > boss.x && x < boss.x + boss.w && Math.abs(alt - boss.alt) < boss.vh) {
+  const boss = world.boss, inside = (o) => y < o.y + o.h && y > o.y - 20 && x > o.x && x < o.x + o.w && Math.abs(alt - o.alt) < o.vh;
+  const burning = b.fire ? { ...status, fire: true } : status;
+  if (b.alive && boss && boss.images && boss.phase === 'strike') { // until they part, they are one target
+    const image = boss.images.find(o => o.gone <= 0 && inside(o));
+    if (!image) return;
+    b.alive = false;
+    if (image.real) damageBoss(world, b.damage, b, burning); else hitImage(world, image, players);
+  } else if (b.alive && hittable(boss) && inside(boss)) {
     b.alive = false;
     if (b.isRocket) spawnExplosion(x, y, alt, 60, '#ffaa22');
-    damageBoss(world, b.damage, b, status);
+    damageBoss(world, b.damage, b, burning);
   }
 }
 
@@ -837,14 +749,15 @@ function enemyBulletCrosses(world, players, b) {
       world.shake = Math.max(world.shake, hurtPlayer(world, players, p, 'SHOT DOWN', true));
       return;
     }
-    if (!isInvulnerable(p) && !b.grazed && dx < GRAZE.margin && da < GRAZE.margin) graze(world, players, p, b);
+    const reach = GRAZE.margin * (world.skills.lightTouch ? SKILL.lightTouch : 1);
+    if (!isInvulnerable(p) && !b.grazed && dx < reach && da < reach) graze(world, players, p, b);
   }
 }
 
 // Perfect roll: the shot turns around and goes for an enemy
 function reflect(world, p, b) {
   b.alive = false;
-  const boss = world.boss && world.boss.alive ? world.boss : null;
+  const boss = hittable(world.boss) ? world.boss : null;
   let target = p.lock && p.lock.alive ? p.lock : null, best = Infinity;
   if (!target) for (const e of world.enemies) {
     const d = Math.hypot(centerX(e) - b.x, e.alt - b.alt) + (PLAYER_Y - e.y) * 0.4;
@@ -865,6 +778,7 @@ function reflect(world, p, b) {
   world.stats.perfects++;
   p.fuel = Math.min(p.fuel + ROLL.fuel, p.maxFuel);
   addScore(world, p, ROLL.score);
+  if (world.skills.slipstream && p.slipAt <= world.ticks && p.bombs < 5) { p.slipAt = world.ticks + SKILL.slipstreamWait; p.bombs++; }
   holdCombo(world, 1);
   world.hitStop = 4;
   world.screenFlash = 5;
@@ -876,11 +790,12 @@ function reflect(world, p, b) {
 function graze(world, players, p, b) {
   b.grazed = true;
   world.stats.grazes++;
-  p.fuel = Math.min(p.fuel + GRAZE.fuel, p.maxFuel);
+  p.fuel = Math.min(p.fuel + GRAZE.fuel * (world.mods.lodestone ? 3 : 1), p.maxFuel);
   addScore(world, p, GRAZE.score);
   holdCombo(world, 1);
   world.graze = { x: Math.sign(b.x - centerX(p)), alt: Math.sign(b.alt - p.alt), timer: 26 };
   sfxGraze({ pan: clamp((b.x - centerX(p)) / 30, -1, 1), near: 1 });
+  if (world.mods.lodestone) zap(world, players, { ...centerOf(p), y: p.y - 60 }, 3, 2 + world.sector, p, 0, 420);
   if (world.mods.grazecoil) zap(world, players, { ...centerOf(p), y: p.y - 60 }, 1, 2, p, 0, 420);
 }
 
@@ -893,7 +808,11 @@ function contactDamage(world, players) {
     for (const e of world.enemies) {
       if (!e.alive || !overlap(p, e, ramming ? OVERDRIVE.ramReach : -6)) continue;
       if (p.overdrive > 0) { damageEnemy(world, players, e, OVERDRIVE.ramDamage, p); world.shake = Math.max(world.shake, 4); }
-      else if (dashing) damageEnemy(world, players, e, 3, p);
+      else if (dashing) {
+        damageEnemy(world, players, e, 3, p);
+        if (!e.alive && world.skills.ramjet) p.fuel = Math.min(p.maxFuel, p.fuel + SKILL.ramjetFuel);
+        if (!e.alive && world.skills.comet) explode(world, players, centerOf(e), 150, 4 * (1 + world.sector), p, { fire: true, depth: 1 });
+      }
       else if (p.invincibleTimer <= 0) {
         killEnemy(world, players, e, p);
         world.shake = Math.max(world.shake, hurtPlayer(world, players, p, 'COLLISION'));

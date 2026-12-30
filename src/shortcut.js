@@ -23,7 +23,7 @@ export function scheduleShortcut(world, delay) {
 export function updateShortcut(world, players) {
   if (world.tunnel) { updateTunnel(world, players); return; }
   if (world.gap) { updateGap(world, players); return; }
-  if (world.phase !== 'build' || !world.shortcutAt || world.gameTimer < world.shortcutAt) return;
+  if (world.phase !== 'build' || world.encounter || !world.shortcutAt || world.gameTimer < world.shortcutAt) return;
 
   world.shortcutAt = 0; // one per climb
   // Too close to the next swarm or boss: skip it, the player has enough to look at
@@ -55,7 +55,7 @@ export function enterTunnel(world, players) {
   world.tunnel = { t: 0, slabs: [], angle: Math.random() * Math.PI * 2 };
   world.fade = 1;
   // Whatever was chasing you is left behind
-  world.enemies = []; world.bullets = []; world.hazards = []; world.powerups = []; world.queue = [];
+  world.enemies = []; world.bullets = []; world.hazards = []; world.powerups = []; world.queue = []; world.dangers = [];
   const alive = players.filter(p => p.alive);
   alive.forEach((p, i) => {
     p.x = p.prevX = TUNNEL_X - p.w / 2 + (i - (alive.length - 1) / 2) * 60;

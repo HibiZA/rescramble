@@ -10,12 +10,13 @@ import { loadProgress, updateProgress, addSalvage, buySkill, changeProgress, loa
 import { saveRun, loadRun, clearRun, holdsRun } from './savedrun.js';
 import { SKILL_BY_ID, applySkill, skillSet, canBuy, wallet, prices } from './skills.js';
 import { rollRoutes, addRoute } from './routes.js';
+import { VISITORS, rollVisitor, dealOpen } from './visitors.js';
 import { RUN, THREAT } from './gameconfig.js';
 import { GameScene } from './gfx/scene.js';
 import * as ui from './ui.js';
 import * as bay from './ui-hangar.js';
 import {
-  sfxMenuSelect, sfxUpgrade, sfxDenied, sfxSkill, sfxRepair, sfxReroll, sfxRoute, sfxLaunch, sfxVictory, setHangar, setEngine, setBiome, resumeAudio, startMusic, stopMusic, setMusicIntensity, toggleMute, isMuted,
+  sfxMenuSelect, sfxUpgrade, sfxDenied, sfxSkill, sfxRepair, sfxReroll, sfxRoute, sfxLaunch, sfxVictory, sfxVisitor, sfxCurse, setHangar, setEngine, setBiome, resumeAudio, startMusic, stopMusic, setMusicIntensity, toggleMute, isMuted,
 } from './audio.js';
 import { submitScore, fetchScores, requestToken } from './leaderboard.js';
 
@@ -52,6 +53,10 @@ let stay = null;            // this hangar stop: { routes, dealt }
 let routeIndex = 0;
 let treeFrom = 'menu';
 let treeSkill = 'headStart';
+let treePage = 0;           // 0 the tree, 1 ship skills
+let dealIndex = 0;
+let deals = [];             // what the visitor offers
+let dealResult = '';        // what came of it
 let scrapArmed = -9;       // when the first press on 'scrap this run' came
 let bought = null;          // last skill bought, for the flash
 let run = null;             // summary of the finished run
@@ -127,13 +132,13 @@ function landscapeCleared() {
   run = { score: totalScore(), cleared, visited: world.visited, wins: progress.wins, bonus: RUN.winSalvage, harder: progress.wins <= THREAT.max && !world.pure };
   hangarSound();
   sfxVictory();
-  stay = { routes: rollRoutes(world), dealt: false };
+  stay = { routes: rollRoutes(world), dealt: false, visitor: rollVisitor(world, players) };
   keepRun(true); // a win is safe even if the window closes now
   setState('victory');
 }
 
 function enterHangar() {
-  stay = { routes: rollRoutes(world), dealt: false };
+  stay = { routes: rollRoutes(world), dealt: false, visitor: rollVisitor(world, players) };
   routeIndex = 0;
   hangarSound();
   keepRun(true);
@@ -174,6 +179,34 @@ function buyCard() {
   openOffer('hangar');
 }
 
+// ── Visitors ──
+const guest = () => stay.visitor && !stay.visitor.done ? VISITORS[stay.visitor.id] : null;
+
+function meetVisitor() {
+  deals = guest().deals({
+    world, players, stay, luck: stay.visitor.luck, ahead: world.sector + 2, lead: players.find(p => p.alive),
+    wallet: () => wallet(world, progress), pay: spend,
+    gain: (n) => { world.salvage += n; bankSalvage(); },
+    offer: () => { offerBonus(world); openOffer('hangar'); },
+  });
+  dealIndex = 0;
+  dealResult = '';
+  sfxVisitor();
+  setState('visitor');
+}
+
+function takeDeal(i) {
+  if (!stillOurs()) return;
+  const deal = deals[i];
+  if (!dealOpen(deal, wallet(world, progress))) { sfxDenied(); return; }
+  stay.visitor.done = true;
+  setState('hangar'); // a deal may open a card pick from here
+  dealResult = deal.take() || '';
+  if (deal.bad) sfxCurse(); else sfxMenuSelect();
+  keepRun();
+  if (dealResult) setState('visitor');
+}
+
 function launch() {
   if (!stillOurs()) return;
   clearRun();
@@ -201,7 +234,7 @@ function continueRun() {
   pure = world.pure;
   if (!pure) threat = Math.min(world.threat, maxThreat(progress));
   if (!world.pure) for (const id of progress.skills) if (!world.skills[id]) applySkill(id, world, players); // bought from the menu since
-  addRoute(world, stay.routes);
+  addRoute(world, stay);
   hangarSound();
   keepRun(true);
   setState('hangar');
@@ -220,14 +253,24 @@ function scrapSaved() {
 }
 
 // ── Skill tree ──
-function openTree() { treeFrom = state; bought = null; sfxMenuSelect(); setState('tree'); }
+function openTree() {
+  treeFrom = state; bought = null; treePage = 0;
+  if (SKILL_BY_ID[treeSkill].ship !== undefined) treeSkill = 'headStart';
+  sfxMenuSelect(); setState('tree');
+}
+function turnPage(page) {
+  if (page === treePage) return;
+  treePage = page;
+  treeSkill = page ? bay.firstShipSkill(world && treeFrom === 'hangar' ? players[0].shipType || 0 : selectedShip) : 'headStart';
+  sfxMenuSelect();
+}
 
 function buySelected() {
   if (!canBuy(SKILL_BY_ID[treeSkill], loadProgress())) { sfxDenied(); return; }
   progress = buySkill(treeSkill);
   bought = { id: treeSkill, at: time };
   sfxSkill();
-  if (treeFrom === 'hangar' && !world.pure) { applySkill(treeSkill, world, players); addRoute(world, stay.routes); keepRun(); }
+  if (treeFrom === 'hangar' && !world.pure) { applySkill(treeSkill, world, players); addRoute(world, stay); keepRun(); }
 }
 
 function goToMenu() {
@@ -291,10 +334,12 @@ function tickPlaying() {
 }
 
 // cards: ids of an offer that was already on the table
-function openOffer(from, cards) {
+function openOffer(from, cards, picks = countPicks(world)) {
   offerFrom = from;
-  world.picksLeft = countPicks(world);
-  offers = cards ? cards.map(id => UPGRADE_BY_ID[id]) : rollUpgrades(world);
+  offers = cards ? cards.map(id => UPGRADE_BY_ID[id]) : rollUpgrades(world, players, Math.min(4, Math.max(world.skills.widerChoice ? 4 : 3, picks + 1)));
+  // One card always stays on the table, so nobody is forced to take a curse. What is left comes in a second offer.
+  world.picksLeft = Math.max(1, Math.min(picks, offers.length - 1));
+  world.picksOwed = picks - world.picksLeft;
   rememberOffer();
   offerIndex = 1;
   sfxUpgrade();
@@ -311,13 +356,14 @@ function rememberOffer() {
 function takeOffer(i) {
   const card = offers[i];
   applyUpgrade(world, players, card);
-  sfxUpgrade();
+  if (card.cursed) sfxCurse(); else sfxUpgrade();
   if (--world.picksLeft > 0 && offers.length > 1) {
     offers.splice(i, 1);
     offerIndex = Math.min(offerIndex, offers.length - 1);
     setState('upgrade');
     return;
   }
+  if (world.picksOwed > 0) { openOffer(offerFrom, null, world.picksOwed); return; }
   finishOffer(world);
   if (offerFrom === 'hangar') { stay.offer = null; keepRun(); setState('hangar'); return; }
   world.banner = { text: card.name, sub: 'INSTALLED', color: '#7dffc4', timer: 70 };
@@ -329,7 +375,7 @@ function swapOffer() {
   world.rerolls--;
   const last = new Set(offers.map(o => o.id));
   // Prefer cards that were not just on the table
-  for (let i = 0; i < 8; i++) { offers = rollUpgrades(world, offers.length); if (!offers.some(o => last.has(o.id))) break; }
+  for (let i = 0; i < 8; i++) { offers = rollUpgrades(world, players, offers.length); if (!offers.some(o => last.has(o.id))) break; }
   rememberOffer();
   sfxReroll();
   setState('upgrade');
@@ -402,6 +448,7 @@ function handleInput() {
       break;
     }
     case 'hangar': {
+      if (guest()) { if (stateAge > 0.7) meetVisitor(); break; } // a moment to see the hangar first
       const n = stay.routes.length, before = routeIndex;
       if (left) routeIndex = (routeIndex + n - 1) % n;
       if (right) routeIndex = (routeIndex + 1) % n;
@@ -416,6 +463,19 @@ function handleInput() {
       else if (pressed('KeyX') || ui.hit(taps, bay.hangarRects.end)) { if (stillOurs()) finishRun(true); }
       break;
     }
+    case 'visitor': {
+      if (stateAge < 0.35) break;
+      if (dealResult) { if (pressed('Enter', 'Escape', 'Space') || taps.length) { dealResult = ''; setState('hangar'); } break; }
+      const n = deals.length, up = left || pressed('KeyW', 'ArrowUp'), down = right || pressed('KeyS', 'ArrowDown');
+      if (up || down) { dealIndex = (dealIndex + (down ? 1 : n - 1)) % n; sfxMenuSelect(); }
+      const over = deals.findIndex((_, i) => ui.hit([pointer], bay.dealRect(i)));
+      if (over >= 0 && pointer.moved && over !== dealIndex) { dealIndex = over; sfxMenuSelect(); }
+      pointer.moved = false;
+      let pick = pressed('Enter') ? dealIndex : pressed('Escape') ? n - 1 : -1; // the last deal is always no
+      for (let i = 0; i < n; i++) if (pressed(`Digit${i + 1}`, `Numpad${i + 1}`) || ui.hit(taps, bay.dealRect(i))) pick = i;
+      if (pick >= 0) takeDeal(pick);
+      break;
+    }
     case 'launch':
       if (stateAge >= LAUNCH_TIME) leaveHangar();
       break;
@@ -427,7 +487,9 @@ function handleInput() {
     case 'tree': {
       const up = pressed('KeyW', 'ArrowUp'), down = pressed('KeyS', 'ArrowDown'), last = treeSkill;
       if (left || right || up || down) treeSkill = bay.moveInTree(treeSkill, (right ? 1 : 0) - (left ? 1 : 0), left || right ? 0 : (down ? 1 : 0) - (up ? 1 : 0));
-      for (const id in SKILL_BY_ID) if (ui.hit(taps, bay.nodeRect(SKILL_BY_ID[id]))) treeSkill = id;
+      if (pressed('KeyQ') || ui.hit(taps, bay.treeRects.pages[0])) turnPage(0);
+      else if (pressed('KeyE') || ui.hit(taps, bay.treeRects.pages[1])) turnPage(1);
+      for (const id in SKILL_BY_ID) if (bay.onPage(SKILL_BY_ID[id], treePage) && ui.hit(taps, bay.nodeRect(SKILL_BY_ID[id]))) treeSkill = id;
       if (treeSkill !== last) sfxMenuSelect();
       if (pressed('Enter') || ui.hit(taps, bay.treeRects.buy)) buySelected();
       else if (pressed('Escape', 'KeyT') || ui.hit(taps, bay.treeRects.back)) setState(treeFrom);
@@ -489,7 +551,7 @@ canvas.addEventListener('click', () => {
   if (state === 'help' && ui.hit(taps, ui.helpRects.link)) window.open('https://github.com/HibiZA/rescramble', '_blank', 'noopener');
 });
 
-const DIM = { menu: 0.12, tree: 0.6, upgrade: 0.55, paused: 0.55, gameover: 0.6, name: 0.72, scores: 0.72, help: 0.4 };
+const DIM = { menu: 0.12, tree: 0.6, visitor: 0.45, upgrade: 0.55, paused: 0.55, gameover: 0.6, name: 0.72, scores: 0.72, help: 0.4 };
 
 function frame() {
   const now = performance.now();
@@ -513,7 +575,7 @@ function frame() {
     else if (state === 'gameover') updateEffects();
   }
 
-  const inHangar = state === 'hangar' || state === 'launch' || state === 'victory' || (state === 'tree' && treeFrom === 'hangar') || (state === 'upgrade' && offerFrom === 'hangar');
+  const inHangar = state === 'hangar' || state === 'launch' || state === 'victory' || state === 'visitor' || (state === 'tree' && treeFrom === 'hangar') || (state === 'upgrade' && offerFrom === 'hangar');
   const showMenu = !world || state === 'menu' || ((state === 'help' && helpFrom === 'menu') || (state === 'tree' && treeFrom === 'menu'));
   const moving = inHangar || state === 'playing' || state === 'menu' || state === 'gameover' || showMenu;
   scene.render({
@@ -538,7 +600,8 @@ function frame() {
   switch (state) {
     case 'menu': ui.renderMenu(time, selectedShip, progress, menuScores, saved, pure, maxThreat(progress) ? threat : null, time - scrapArmed < 4); break;
     case 'hangar': bay.renderHangar(world, players, stay, routeIndex, progress, prices(world), time); break;
-    case 'tree': bay.renderTree(progress, treeSkill, bought && { id: bought.id, age: time - bought.at }, treeFrom === 'hangar' ? world.pure : pure, time); break;
+    case 'visitor': bay.renderVisitor(VISITORS[stay.visitor.id], deals, dealIndex, dealResult, wallet(world, progress), time, stateAge); break;
+    case 'tree': bay.renderTree(progress, treePage, treeSkill, bought && { id: bought.id, age: time - bought.at }, treeFrom === 'hangar' ? world.pure : pure, time); break;
     case 'victory': bay.renderVictory(run, time, stateAge); break;
     case 'playing': ui.renderHud(world, players, coopMode, time, startTimer, { project: (x, y, alt) => scene.project(x, y, alt) }); break;
     case 'upgrade': ui.renderUpgradePick(offers, offerIndex, world, time, stateAge); break;
@@ -555,7 +618,7 @@ function frame() {
 // Live state for automated tests and the browser console (import('/src/main.js'))
 export const inspect = {
   get state() { return state; }, get stateAge() { return stateAge; }, get world() { return world; }, get players() { return players; },
-  get scene() { return scene; }, get run() { return run; }, get offers() { return offers; }, get stay() { return stay; }, get progress() { return progress; }, get saved() { return saved; }, get fps() { return fps; },
+  get scene() { return scene; }, get run() { return run; }, get offers() { return offers; }, get stay() { return stay; }, get deals() { return deals; }, get progress() { return progress; }, get saved() { return saved; }, get fps() { return fps; },
 };
 
 async function boot() {

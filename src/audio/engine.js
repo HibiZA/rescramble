@@ -3,6 +3,7 @@ import { createMixer } from './mixer.js';
 import { createSounds } from './sounds.js';
 import { createFlight } from './flight.js';
 import { createHangar } from './hangar.js';
+import { createStorm } from './storm.js';
 import { createMusic, rootOf } from './music.js';
 
 export function createEngine(ctx, { biome = 0, intensity = 0 } = {}) {
@@ -13,6 +14,7 @@ export function createEngine(ctx, { biome = 0, intensity = 0 } = {}) {
   const sounds = createSounds(mix, root);
   const flight = createFlight(mix);
   const hangar = createHangar(mix, root);
+  const storm = createStorm(mix);
 
   // Runs from tick(), so an intensity or landscape set right after startMusic() counts from the first note.
   // It also waits for the previous piece to fade out: two pieces at once clash in key and tempo.
@@ -27,6 +29,8 @@ export function createEngine(ctx, { biome = 0, intensity = 0 } = {}) {
     mix, sounds, root,
     setFlight: flight.set,
     setHangar: hangar.set,
+    setStorm: storm.set,
+    silenceStorm: storm.silence,
     startMusic() {
       if (musicOn) return;
       musicOn = true;
@@ -50,6 +54,7 @@ export function createEngine(ctx, { biome = 0, intensity = 0 } = {}) {
       mix.tick();
       flight.tick();
       hangar.tick();
+      storm.tick();
       if (musicOn && !music) beginMusic();
       music?.tick();
     },

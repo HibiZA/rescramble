@@ -10,9 +10,10 @@ import { createWorld } from './level.js';
 import { UPGRADE_BY_ID } from './upgrades.js';
 import { SKILL_BY_ID, skillSet } from './skills.js';
 import { LANDSCAPES, CONDITIONS } from './routes.js';
+import { VISITORS } from './visitors.js';
 
 const KEY = 'rescramble-run', VERSION = 1;
-const WORLD_KEYS = ['pure', 'threat', 'route', 'sector', 'visited', 'won', 'ticks', 'salvage', 'banked', 'spent', 'repairs', 'rerolls', 'headStart', 'secondWind',
+const WORLD_KEYS = ['pure', 'threat', 'route', 'sector', 'visited', 'won', 'ticks', 'salvage', 'banked', 'spent', 'repairs', 'rerolls', 'escort', 'met', 'headStart', 'secondWind',
   'gameTimer', 'difficulty', 'enemiesKilled', 'mods', 'stats', 'deathCause'];
 
 const newId = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -48,6 +49,7 @@ export function loadRun() {
     if (!data || data.v !== VERSION || !validRoute(data.world.route) || !data.players.length) return null;
     if (!data.hangar.routes.length || !data.hangar.routes.every(validRoute)) return null;
     if (data.hangar.offer && !data.hangar.offer.every(id => UPGRADE_BY_ID[id])) return null;
+    if (data.hangar.visitor && !VISITORS[data.hangar.visitor.id]) data.hangar.visitor = null;
     if (!Object.keys(data.world.mods).every(id => UPGRADE_BY_ID[id])) return null;
     const world = Object.assign(createWorld({ pure: data.world.pure }), data.world);
     world.skills = skillSet(data.skills.filter(id => SKILL_BY_ID[id]));

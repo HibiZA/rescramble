@@ -12,14 +12,18 @@ import { Terrain, BIOMES, SUN, MAX_LIGHTS } from './terrain.js';
 import { createSky, createEnvironment } from './sky.js';
 import { Tunnel } from './tunnel.js';
 import { ModelSet, Pool, rgb } from './instances.js';
-import { cockpitGeometry, gunGeometry, MODELS } from './models.js';
+import { cockpitGeometry, gunGeometry } from './models.js';
+import { MODELS } from './model-table.js';
+import { BossArt } from './boss-art.js';
+import { DangerArt } from './danger-art.js';
 import { EffectLayer, FX } from './fx.js';
 import { Hangar } from './hangar.js';
 import { WORLD_W, WORLD_ALT, PLAYER_Y, C } from '../constants.js';
 import { OVERDRIVE, BOSS, SPAWNING, TELEGRAPH, ROLL, SHORTCUT } from '../gameconfig.js';
 import { SHIPS } from '../entities.js';
 import { enemyColor, playerColor } from '../combat.js';
-import { dronePosition, bossPattern, stepHazard } from '../physics.js';
+import { dronePosition, stepHazard } from '../physics.js';
+import { bossPattern } from '../bosses.js';
 import { particles, blasts, rings, arcs } from '../effects.js';
 import { viewBounds } from '../canvas.js';
 
@@ -47,9 +51,11 @@ export class GameScene {
     const { scene, overlay, view } = this.stage;
     this.terrain = new Terrain(scene);
     this.tunnel = new Tunnel(scene, this.terrain.palette);
-    this.models = new ModelSet(scene, { view });
+    this.models = new ModelSet(scene, MODELS, { view });
     this.fx = new EffectLayer(scene, view);
-    this.menuModels = new ModelSet(overlay, { names: MENU_MODELS });
+    this.bossArt = new BossArt(this);
+    this.dangerArt = new DangerArt(this);
+    this.menuModels = new ModelSet(overlay, MODELS, { names: MENU_MODELS });
     this.menuFx = new EffectLayer(overlay);
     this.sky = createSky(this.terrain.palette);
     scene.add(this.sky);
@@ -76,6 +82,7 @@ export class GameScene {
     this.terrain.snap(index);
     this.props.clear();
     this.environment(this.terrain.biome);
+    this.bossArt.expect(this.terrain.biome);
   }
 
   // One more piece of the hangar. Returns true once it is complete.
@@ -126,6 +133,7 @@ export class GameScene {
     }
     if (inHangar) while (!this.prepareHangar());
     else if (!inGame && this.menuTime > 0.8 && this.menuTime - (this.hangarStep || 0) > 0.16 && !(this.hangar && this.hangar.ready)) { this.hangarStep = this.menuTime; this.prepareHangar(); }
+    else if (!inGame && !(view.launch > 0) && this.menuTime - (this.bossStep || 0) > 0.12 && !this.bossesReady) { this.bossStep = this.menuTime; this.bossesReady = this.bossArt.prepare(); }
     if (this.hangar) this.hangar.group.visible = inHangar;
     const lead = inGame ? players.find(p => p.alive) || players[0] : null;
     this.outside = inGame && (this.chase || view.coop || !lead.alive);
@@ -141,6 +149,7 @@ export class GameScene {
     this.sky.material.uniforms.uTime.value = this.time;
     this.terrain.clearAir = inHangar ? 6400 : 3700; // the bay door frames a distant view
     this.applyPalette(tunnel);
+    if (inGame && !tunnel) this.dangerArt.weather(world);
     if (inHangar) { this.stage.scene.fog.near = 1200; this.stage.scene.fog.far = 7600; }
 
     this.placeCamera(view, lead, overdrive); // first, so drawing can skip what is off screen
@@ -152,9 +161,10 @@ export class GameScene {
       if (!tunnel) this.drawWorldObjects(world);
       if (world.gap) this.drawGap(world.gap);
       this.drawHazards(world);
+      this.dangerArt.draw(world, players);
       this.drawPowerups(world);
       this.drawEnemies(world);
-      if (world.boss) this.drawBoss(world.boss);
+      if (world.boss) this.drawBoss(world.boss, world);
       this.drawBullets(world, lead);
       for (const p of players) if (p.alive) this.drawPlayer(p, world);
       this.drawBarrier(world);
@@ -484,7 +494,7 @@ export class GameScene {
     const frozen = world.bombEffect && world.bombEffect.type === 'void';
     const farther = world.enemies.length > 60 ? -260 : -560; // where the lighter models take over
     for (const e of world.enemies) {
-      const c = this.center(e), type = e.enemyType, color = rgb(enemyColor(type));
+      const c = this.center(e), type = e.enemyType, color = e.bounty ? GOLD : rgb(enemyColor(type));
       if (c.z > this.nearest) continue; // already past you
       const bank = this.ease(e, 'bank', clamp(e.vx * 0.3, -0.9, 0.9), 6);
       const dive = this.ease(e, 'dive', clamp(-e.valt * 0.16, -0.4, 0.4), 6);
@@ -522,6 +532,10 @@ export class GameScene {
           o.rx = 0.5; o.ry = time * 0.8 + e.animTimer; o.rz = 0.2;
           break;
       }
+      if (e.bounty) {
+        fx.glow(c.x, c.y, c.z - 10, 150 + 20 * Math.sin(time * 7), GOLD, 0.55);
+        fx.add(FX.RETICLE, c.x, c.y, c.z + 30, e.w * 1.7, e.w * 1.7, GOLD, 1, 0, 0, time * 1.4);
+      }
       models.draw(LIGHTER.has(type) && c.z < farther ? `${type}Far` : type, c.x, c.y, c.z, o);
 
       if (e.hasShield && (e.shieldHP > 0 || e.shieldHit > 0)) {
@@ -550,7 +564,8 @@ export class GameScene {
     }
   }
 
-  drawBoss(b) {
+  drawBoss(b, world) {
+    if (b.kind && b.kind !== 'dreadnought') { this.bossArt.draw(b, world); return; }
     const { fx, models, time } = this;
     const c = this.center(b), s = [0, 2.05, 2.6, 3.12][b.tier];
     const base = rgb('#ff44ff');

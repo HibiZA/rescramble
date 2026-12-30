@@ -16,13 +16,14 @@ export const LANDSCAPES = [
 ];
 
 export const CONDITIONS = {
-  clear: { name: 'CLEAR SKIES', desc: 'Nothing unusual.', pay: 1 },
-  supply: { name: 'SUPPLY LINE', desc: 'Twice as many fuel rocks.', pay: 0.8, fuelRocks: 2 },
-  armoury: { name: 'ARMOURY', desc: 'Weapons drop more often.', pay: 0.8, drops: 2 },
+  clear: { name: 'CLEAR SKIES', desc: 'Nothing unusual.', short: 'Nothing unusual', pay: 1 },
+  supply: { name: 'SUPPLY LINE', desc: 'Twice as many fuel rocks.', short: 'Fuel rocks x2', pay: 0.8, fuelRocks: 2 },
+  armoury: { name: 'ARMOURY', desc: 'Weapons drop more often.', short: 'More weapon drops', pay: 0.8, drops: 2 },
 
   armoured: { name: 'ARMOURED', desc: 'Enemies have 40% more health.', short: 'Enemy health +40%', pay: 1.5, enemyHp: 1.4 },
   swarming: { name: 'CROWDED', desc: 'Enemies arrive 30% faster.', short: 'Enemies +30%', pay: 1.5, spawns: 1.3 },
   saws: { name: 'SAW FIELD', desc: 'Twice as many saws.', short: 'Saws x2', pay: 1.4, hazards: 2 },
+  wild: { name: 'WILD SKY', desc: 'The landscape is twice as dangerous.', short: 'Landscape dangers x2', pay: 1.4, dangers: 2 },
   thinAir: { name: 'THIN AIR', desc: 'Fuel burns 25% faster.', short: 'Fuel burn +25%', pay: 1.4, burn: 1.25 },
   hunted: { name: 'HUNTED', desc: 'Enemy shots are 20% faster.', short: 'Shot speed +20%', pay: 1.5, shotSpeed: 1.2 },
   warlord: { name: 'WARLORD', desc: 'The boss is half again as tough, and drops a second card.', short: 'Boss health +50%, 2 cards', pay: 1.3, bossHp: 1.5, bossCards: 2 },
@@ -46,9 +47,13 @@ function draw(pool, n) {
 }
 
 // Third Route was just learned: one more choice, the others stay
-export function addRoute(world, routes) {
-  if (world.skills.thirdRoute && routes.length < 3) routes.push(rollRoutes(world)[2]);
+export function addRoute(world, stay) {
+  if (!world.skills.thirdRoute || stay.routes.length >= 3) return;
+  const route = rollRoutes(world)[2];
+  stay.routes.push(stay.rival ? withWarlord(route) : route);
 }
+// Your rival has woken the boss up
+export const withWarlord = (r) => r.conditions.includes('warlord') ? r : createRoute(r.landscape, [...r.conditions.filter(id => id !== 'clear'), 'warlord']);
 
 // The choices for the next landscape, mildest first. A run visits all four before it repeats one.
 export function rollRoutes(world) {

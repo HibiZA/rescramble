@@ -5,7 +5,7 @@
 // something where its id is checked: world.skills.<id>.
 // ═══════════════════════════════════════════════════════
 
-import { PLAYER, RUN } from './gameconfig.js';
+import { PLAYER, RUN, SKILL, SHIP_CONFIGS } from './gameconfig.js';
 
 export const BRANCHES = [
   { id: 'weapons', name: 'WEAPONS', color: '#ff7a5a' },
@@ -60,15 +60,48 @@ const TREE = {
   ],
 };
 
-export const SKILLS = BRANCHES.flatMap((branch, column) => TREE[branch.id].map((skill, i) => ({
+// ── Ship skills ── three per ship, in order. They only work while you fly that ship.
+const SHIP_TREE = [
+  [ // SCOUT
+    { id: 'recycler', name: 'RECYCLER', cost: 60, desc: 'EMP Blast turns every shot it destroys into fuel.' },
+    { id: 'lightTouch', name: 'LIGHT TOUCH', cost: 130, desc: 'Graze shots from almost twice as far away.' },
+    { id: 'blackout', name: 'BLACKOUT', cost: 260, desc: 'After an EMP Blast, enemies cannot shoot for 5 seconds. Bosses still can.' },
+  ],
+  [ // FALCON
+    { id: 'ramjet', name: 'RAMJET', cost: 60, desc: 'Every enemy your Sonic Dash destroys gives you fuel.' },
+    { id: 'slipstream', name: 'SLIPSTREAM', cost: 130, desc: 'A perfect roll loads an ability charge, at most every 8 seconds.' },
+    { id: 'comet', name: 'COMET', cost: 260, desc: 'Enemies destroyed by your Sonic Dash explode in fire.' },
+  ],
+  [ // FORTRESS
+    { id: 'bulwark', name: 'BULWARK', cost: 60, desc: 'Your Wall sends shots back instead of stopping them.' },
+    { id: 'deepShields', name: 'DEEP SHIELDS', cost: 130, desc: 'Carry up to 8 shields, and leave every hangar with 3.' },
+    { id: 'aftershock', name: 'AFTERSHOCK', cost: 260, desc: 'A breaking shield clears every enemy shot from the sky.' },
+  ],
+  [ // STRIKER
+    { id: 'hotLoad', name: 'HOT LOAD', cost: 60, desc: 'Mega Burst shots pass through enemies and set them on fire.' },
+    { id: 'lastStand', name: 'LAST STAND', cost: 130, desc: 'Your guns do 60% more damage while you are on your last life.' },
+    { id: 'feeder', name: 'BELT FEED', cost: 260, desc: 'Every 25 kills in one combo load an ability charge.' },
+  ],
+  [ // PHANTOM
+    { id: 'shatter', name: 'SHATTER', cost: 60, desc: 'Everything frozen by Void takes double damage.' },
+    { id: 'ghost', name: 'GHOST', cost: 130, desc: 'After losing a life you are untouchable for twice as long.' },
+    { id: 'reaper', name: 'REAPER', cost: 260, desc: 'Kills during Void make it last longer.' },
+  ],
+];
+const SHIP_SKILLS = SHIP_TREE.flatMap((list, ship) => list.map((skill, i) => ({
+  ...skill, ship, row: i, needs: i ? [list[i - 1].id] : [], color: SHIP_CONFIGS[ship].color,
+})));
+
+const TREE_SKILLS = BRANCHES.flatMap((branch, column) => TREE[branch.id].map((skill, i) => ({
   ...skill, branch: branch.id, color: branch.color, column, row: SHAPE[i].row, side: SHAPE[i].side,
   needs: SHAPE[i].needs.map(n => TREE[branch.id][n].id),
 })));
+export const SKILLS = [...TREE_SKILLS, ...SHIP_SKILLS]; // a skill with a ship belongs on the second page
 export const SKILL_BY_ID = Object.fromEntries(SKILLS.map(s => [s.id, s]));
 
 // owned: list of skill ids
 export const reachable = (skill, owned) => !skill.needs.length || skill.needs.some(id => owned.includes(id));
-export const canBuy = (skill, progress) => !progress.skills.includes(skill.id) && reachable(skill, progress.skills) && progress.salvage >= skill.cost;
+export const canBuy = (skill, progress) => (skill.ship === undefined || progress.unlockedShips.includes(skill.ship)) && !progress.skills.includes(skill.id) && reachable(skill, progress.skills) && progress.salvage >= skill.cost;
 export const affordable = (progress) => SKILLS.filter(s => canBuy(s, progress)).length;
 export const skillSet = (owned) => Object.fromEntries(owned.map(id => [id, true]));
 
@@ -84,6 +117,8 @@ export const wallet = (world, progress) => world.pure ? Math.min(progress.salvag
 // One-time effects: at the start of a run, or right away when bought in a hangar.
 // Everything else is looked up in world.skills when it matters.
 export function applySkill(id, world, players) {
+  const { ship } = SKILL_BY_ID[id];
+  if (ship !== undefined && ship !== players[0].shipType) return;
   world.skills[id] = true;
   switch (id) {
     case 'headStart': world.headStart = true; break;
@@ -93,9 +128,11 @@ export function applySkill(id, world, players) {
     case 'spareHull': for (const p of players) if (p.alive) { p.lives++; p.maxLives++; } break;
     case 'bigTank': for (const p of players) { p.maxFuel = Math.round(p.maxFuel * 1.2); p.fuel = Math.round(p.fuel * 1.2); } break;
     case 'plating': outfit(world, players); break;
-    case 'fullRack': outfit(world, players); break;
+    case 'fullRack': case 'deepShields': outfit(world, players); break;
   }
 }
+
+export const shieldLimit = (world) => world.skills.deepShields ? SKILL.deepShields : PLAYER.shieldMax;
 
 // What the hangar crew does before every launch
 export function outfit(world, players) {
@@ -103,6 +140,7 @@ export function outfit(world, players) {
     if (!p.alive) continue;
     p.fuel = p.maxFuel;
     if (world.skills.fullRack) p.bombs = Math.max(p.bombs, 3);
-    if (world.skills.plating) p.shieldHP = Math.min(PLAYER.shieldMax, Math.max(p.shieldHP, 1));
+    if (world.skills.plating) p.shieldHP = Math.max(p.shieldHP, 1);
+    if (world.skills.deepShields) p.shieldHP = Math.max(p.shieldHP, SKILL.deepStart);
   }
 }

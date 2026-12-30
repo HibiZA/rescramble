@@ -1,10 +1,11 @@
 import { WORLD_ALT, WORLD_W, PLAYER_Y } from './constants.js';
-import { SHIP_CONFIGS, ENEMIES as ENEMY_CFG, BOSS as BOSS_CFG, PLAYER, HAZARD, FUEL, POWERUPS, TELEGRAPH } from './gameconfig.js';
+import { SHIP_CONFIGS, ENEMIES as ENEMY_CFG, BOSS as BOSS_CFG, BOSS_KINDS, PLAYER, HAZARD, FUEL, POWERUPS, TELEGRAPH } from './gameconfig.js';
 
 // ── Ship definitions (driven by gameconfig.js) ──
 export const SHIPS = SHIP_CONFIGS.map(cfg => ({
   name: cfg.name,
   color: cfg.color,
+  card: cfg.card,
   ability: cfg.ability,
   unlock: cfg.unlock,
   unlockCheck: cfg.unlockCheck,
@@ -61,6 +62,9 @@ export function createPlayer(id, x, alt, shipType) {
     overdriveMax: 1,
     shieldHit: 0,          // visual timer
     droneAngle: 0,
+    abilityWait: 0,        // only with an unstable core
+    slipAt: 0,
+    chill: 0,              // time spent in frozen sky
     rollTimer: 0, rollDir: 1, rollCooldown: 0, rollPerfect: false,
   };
 }
@@ -90,6 +94,7 @@ export function createEnemy(type, x, y, alt = 40 + Math.random() * (WORLD_ALT - 
     charge: 0,             // 0-1 wind-up before a shot
     burn: 0, oil: 0, shocked: 0, // status timers
     fleeing: false,        // running from a player in overdrive
+    raider: false, bounty: false, slot: 0, // part of an encounter
 
     // Only used by some types
     hasShield: !!d.hasShield, shieldHP: d.shieldHP || 0, shieldHit: 0,
@@ -101,12 +106,13 @@ export function createEnemy(type, x, y, alt = 40 + Math.random() * (WORLD_ALT - 
 }
 
 // ── Boss factory (reads from gameconfig) ──
-export function createBoss(difficulty, hpMult = 1) {
-  const hp = Math.round(hpMult * (BOSS_CFG.baseHp + difficulty * BOSS_CFG.hpPerLevel + difficulty * difficulty * BOSS_CFG.hpPerLevelSq));
+export function createBoss(difficulty, hpMult = 1, kind = 'dreadnought') {
+  const cfg = BOSS_KINDS[kind];
+  const hp = Math.round(hpMult * cfg.hp * (BOSS_CFG.baseHp + difficulty * BOSS_CFG.hpPerLevel + difficulty * difficulty * BOSS_CFG.hpPerLevelSq));
   const tier = difficulty >= BOSS_CFG.largeAt ? 3 : difficulty >= BOSS_CFG.mediumAt ? 2 : 1;
-  const w = [0, 230, 290, 350][tier], h = 60;
+  const w = Math.round([0, 230, 290, 350][tier] * cfg.width), h = 60;
   return {
-    type: 'boss', tier,
+    type: 'boss', kind, name: cfg.name, tier,
     x: WORLD_W / 2 - w / 2, y: -h - 60, alt: WORLD_ALT / 2,
     w, h, vh: w * 0.25,
     hp, maxHp: hp,
@@ -124,6 +130,10 @@ export function createBoss(difficulty, hpMult = 1) {
     moveDir: 1,
     targetY: BOSS_CFG.targetY,
     entered: false,
+    drift: 0, vx: 0, valt: 0, heat: 0,
+    armor: cfg.armor ? Math.round(hp * cfg.armor) : 0, armorMax: cfg.armor ? Math.round(hp * cfg.armor) : 0, armorHit: 0, // whiteout
+    hidden: false, sink: 0, burst: 0,       // cindermaw: underground (sink 0-1), coming up (burst 0-1)
+    images: null, realSlot: 0, mirrorHurt: 0, sweeps: 0, // mirror
   };
 }
 
@@ -141,6 +151,8 @@ export function createBullet(x, y, alt, vx, vy, valt, owner, damage, isRocket) {
     last: null,            // enemy it just passed through
     grazed: false,
     homing: false,         // turns harder than a normal shot
+    fire: false,           // sets things alight whatever your cards say
+    split: false, refracted: false, // has been through a crystal
     depth: 0,              // links of a chain reaction behind it
   };
 }

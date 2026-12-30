@@ -8,6 +8,7 @@
 // ═══════════════════════════════════════════════════════
 
 import { SKILLS } from './skills.js';
+import { CURSE, SKILL } from './gameconfig.js';
 
 export const TAGS = {
   FIRE:  '#ff7a2a',
@@ -18,6 +19,7 @@ export const TAGS = {
   FUEL:  '#ffc53d',
   COMBO: '#ff6be0',
   PRISM: '#7dffc4',
+  CURSE: '#ff3d6a',
 };
 
 // needs: only offered once you own one of these ids (never a dead card)
@@ -63,6 +65,22 @@ export const UPGRADES = [
     desc: 'Damage x1.15 for every different tag you own.' },
 ];
 
+// ── Cursed ── worth more than any other card, and it costs you. Now and then one is on the table.
+export const CURSED = [
+  { id: 'glass', name: 'GLASS CANNON', desc: 'Your shots do double damage.', price: 'Every hit costs two lives.' },
+  { id: 'redline', name: 'REDLINE', desc: 'Your guns fire 50% faster.', price: 'You burn 35% more fuel.' },
+  { id: 'pact', name: 'BLOOD PACT', desc: 'Take one more card every time.', price: 'Lose a life for good, now.' },
+  { id: 'lodestone', name: 'LODESTONE', desc: 'Grazes give triple fuel and zap 3 enemies.', price: 'Enemy shots bend toward you.' },
+  { id: 'unstable', name: 'UNSTABLE CORE', desc: 'Your ability is free, every 8 seconds.', price: 'Your tank is 30% smaller.' },
+].map(c => ({ ...c, tags: ['CURSE'], likes: [], cursed: true }));
+
+// One the pilot does not own and can pay for
+export function curseFor(world, players) {
+  const lead = players && players.find(p => p.alive);
+  const left = CURSED.filter(c => !world.mods[c.id] && (c.id !== 'pact' || (lead && lead.lives > 1 && lead.maxLives > 1)));
+  return left[Math.random() * left.length | 0];
+}
+
 // In the pool from the first run. The skill tree adds the rest.
 const LOCKED = new Set(SKILLS.flatMap(s => s.cards || []));
 export function cardPool(world) {
@@ -78,7 +96,7 @@ const FILLERS = [
   { id: 'charges', name: 'CHARGES', tags: ['COMBO'], likes: [], filler: true, desc: 'Gain three free ability charges.' },
 ];
 
-export const UPGRADE_BY_ID = Object.fromEntries([...UPGRADES, ...FILLERS].map(u => [u.id, u]));
+export const UPGRADE_BY_ID = Object.fromEntries([...UPGRADES, ...CURSED, ...FILLERS].map(u => [u.id, u]));
 
 export function ownedTags(world) {
   const tags = new Set();
@@ -99,7 +117,8 @@ export function synergyWith(world, up) {
 const available = (world) => cardPool(world).filter(u => !world.mods[u.id] && (!u.needs || u.needs.some(n => world.mods[n])));
 export const cardsLeft = (world) => available(world).length > 0;
 
-export function rollUpgrades(world, count = world.skills.widerChoice ? 4 : 3) {
+// players: only needed so a curse can be on offer
+export function rollUpgrades(world, players = null, count = world.skills.widerChoice ? 4 : 3) {
   const pool = available(world);
   const picks = [];
   while (picks.length < count && pool.length) {
@@ -115,6 +134,11 @@ export function rollUpgrades(world, count = world.skills.widerChoice ? 4 : 3) {
     pool.splice(pool.indexOf(options[i]), 1);
   }
   for (const f of FILLERS) if (picks.length < count) picks.push(f);
+  // Never before the first launch
+  if (players && world.ticks > 0 && Math.random() < CURSE.chance) {
+    const curse = curseFor(world, players);
+    if (curse) picks[picks.length - 1] = curse;
+  }
   return picks;
 }
 
@@ -129,12 +153,18 @@ export function applyUpgrade(world, players, up) {
     return;
   }
   world.mods[up.id] = true;
+  for (const p of players) {
+    if (up.id === 'pact') { p.maxLives = Math.max(1, p.maxLives - 1); p.lives = Math.max(p.alive ? 1 : 0, p.lives - 1); }
+    if (up.id === 'unstable') { p.maxFuel = Math.round(p.maxFuel * CURSE.unstableTank); p.fuel = Math.min(p.fuel, p.maxFuel); }
+  }
 }
 
 // Multiplier on all shot damage from upgrades
 export function shotDamageMult(world, player) {
   let m = 1;
   if (world.mods.octane && player.fuel / player.maxFuel > 0.6) m *= 1.5;
+  if (world.mods.glass) m *= 2;
+  if (world.skills.lastStand && player.lives === 1) m *= SKILL.lastStand;
   if (world.mods.resonance) m *= Math.pow(1.15, ownedTags(world).size);
   return m;
 }

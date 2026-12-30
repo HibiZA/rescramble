@@ -113,6 +113,8 @@ export function renderHud(world, players, coopMode, time, startTimer, view) {
   }
 
   drawSector(world, time, b.top);
+  if (world.encounter) drawEncounter(world.encounter, b.top, time);
+  drawTrouble(world, p, b, time);
   drawCombo(world, right, top - 8, wide, time);
   drawUpgrades(world, right, top + (wide ? 100 : 82), wide);
   drawInstruments(p, world, time, b, coopMode ? players[1] : null);
@@ -262,23 +264,63 @@ function drawInstruments(p, world, time, b, second) {
   const rolling = p.rollTimer > 0, ready = !rolling && p.rollCooldown <= 0;
   text('ROLL', x + w / 2 - 22, y + h + 13, 18, ready ? '#ffffff' : '#77708f', { align: 'center' });
   if (!ready) rect(x + w / 2 - 40, y + h + 21, 36 * (rolling ? 0 : 1 - p.rollCooldown / rollCooldown(world)), 2, '#ffffff', 0.8);
-  const ok = canAffordAbility(p, world), free = p.bombs > 0;
+  const ok = canAffordAbility(p, world), free = p.bombs > 0 || world.mods.unstable;
   if (!free && ok) rect(x + w * (p.fuel - abilityCost(world)) / p.maxFuel - 1, y - 4, 3, h + 8, '#ff5af0');
   text(ratio < FUEL.warningThreshold ? 'LOW FUEL' : 'FUEL', x, y + h + 13, 18, blink ? '#ffffff' : color);
   const name = SHIPS[p.shipType || 0].bombName;
-  text(free ? `${name}  x${p.bombs}` : `${name}  -${Math.round(abilityCost(world) / p.maxFuel * 100)}%`, x + w, y + h + 13, 18, ok ? '#ff9af6' : '#77708f', { align: 'right' });
+  text(world.mods.unstable ? `${name}  ${p.abilityWait > 0 ? `${Math.ceil(p.abilityWait / 60)}s` : 'READY'}${p.bombs ? `  x${p.bombs}` : ''}` : free ? `${name}  x${p.bombs}` : `${name}  -${Math.round(abilityCost(world) / p.maxFuel * 100)}%`, x + w, y + h + 13, 18, ok ? '#ff9af6' : '#77708f', { align: 'right' });
   if (second) rect(x, y - 9, w * second.fuel / second.maxFuel, 4, C.player2);
 }
 
 function drawBossBar(boss, time, top) {
   const w = 320, x = W / 2 - w / 2, y = top + 36, k = Math.max(0, boss.hp / boss.maxHp);
-  const open = boss.phase === 'recover';
+  const open = boss.phase === 'recover', armored = boss.armor > 0;
   rect(x - 2, y - 2, w + 4, 12, '#050a18', 0.75);
   rect(x, y, w * k, 8, open ? '#ffe14d' : k > 0.35 ? '#ff5af0' : RED);
-  const label = open ? 'CORE OPEN - DOUBLE DAMAGE' : boss.phase === 'windup'
-    ? { spread: 'WALL: GO OVER OR UNDER', aimed: boss.phaseTimer <= 14 ? 'LOCKED: MOVE' : 'TARGETING YOU', ring: 'HOOP: STAY INSIDE' }[boss.attack]
-    : boss.name || 'DREADNOUGHT';
+  if (armored) { // the plates have to go first
+    rect(x, y, w, 8, '#1a2a44');
+    rect(x, y, w * boss.armor / boss.armorMax, 8, boss.armorHit > 0 ? '#ffffff' : '#a8dcff');
+    rect(x, y + 11, w * k, 3, '#ff5af0', 0.8);
+  }
+  const striking = boss.phase === 'strike';
+  const label = open ? (boss.kind === 'whiteout' ? 'ARMOUR DOWN: DOUBLE DAMAGE' : 'CORE OPEN: DOUBLE DAMAGE') : boss.phase === 'windup' || striking && BOSS_CALLS[boss.attack] && !['spread', 'aimed', 'ring'].includes(boss.attack)
+    ? (boss.attack === 'aimed' && boss.phaseTimer <= 14 ? 'LOCKED: MOVE' : BOSS_CALLS[boss.attack])
+    : armored ? `${boss.name}: BREAK ITS ARMOUR` : boss.name;
   text(label, W / 2, y - 13, 20, open ? '#ffe14d' : boss.phase === 'windup' ? '#ff9a6a' : '#ffb3f7', { align: 'center', alpha: open ? 0.75 + 0.25 * Math.sin(time * 16) : 1 });
+}
+
+const BOSS_CALLS = {
+  spread: 'WALL: GO OVER OR UNDER', aimed: 'TARGETING YOU', ring: 'HOOP: STAY INSIDE',
+  icefall: 'ICE FALLING: SIDESTEP IT', freeze: 'FREEZING: LEAVE THE MARKED SKY',
+  charge: 'CHARGING: GET OUT OF ITS PATH', dive: 'UNDER YOU: KEEP MOVING SIDEWAYS', spit: 'LAVA: WATCH THE GROUND',
+  mirror: 'ONLY ONE IS REAL', sweep: 'BEAM: USE THE GAP, OR ROLL THROUGH',
+};
+
+function drawEncounter(E, top, time) {
+  const w = 170, x = W / 2 - w / 2, y = top + 84;
+  if (E.type === 'rescue') {
+    if (E.leaving) return;
+    const k = Math.max(0, E.ally.hp / E.ally.maxHp), left = E.raiders.filter(e => e.alive).length;
+    rect(x, y, w, 5, '#0a1024', 0.6);
+    rect(x, y, w * k, 5, k > 0.35 || Math.sin(time * 14) > 0 ? MINT : RED);
+    text(`FREIGHTER   ${left} RAIDER${left === 1 ? '' : 'S'} LEFT`, W / 2, y + 15, 16, MINT, { align: 'center' });
+  } else {
+    const k = Math.max(0, 1 - E.t / E.length);
+    rect(x, y, w, 5, '#0a1024', 0.6);
+    rect(x, y, w * k, 5, GOLD);
+    text(k > 0 ? `BOUNTY   ${Math.ceil(E.length * k / 60)}s` : 'IT IS LEAVING', W / 2, y + 15, 16, GOLD, { align: 'center' });
+  }
+}
+
+// Wind and cold, said once, near the dashboard
+function drawTrouble(world, p, b, time) {
+  if (world.tunnel) return;
+  const y = b.bottom - 84, wind = world.weather.wind;
+  if (p.chill > 14) text('FREEZING: GET OUT', W / 2, y, 22, Math.sin(time * 16) > 0 ? '#ffffff' : '#a8dcff', { align: 'center' });
+  else if (world.weather.strength > 0.25) {
+    const n = Math.max(1, Math.round(Math.abs(wind) * 2.4)), arrows = (wind < 0 ? '<' : '>').repeat(n);
+    text(wind < 0 ? `${arrows}  SANDSTORM` : `SANDSTORM  ${arrows}`, W / 2, y, 19, '#ffcf8f', { align: 'center', alpha: world.weather.strength });
+  }
 }
 
 function drawPopups(project) {
@@ -321,7 +363,7 @@ export const rerollRect = { x: 165, y: 518, w: 150, h: 38 };
 
 export function renderUpgradePick(offers, selected, world, time, age) {
   text(world.picksLeft > 1 ? `PICK ${world.picksLeft}` : 'PICK ONE', W / 2, 108, 54, INK, { align: 'center', glow: 10 });
-  text(world.picksLeft > 1 ? 'This boss leaves you more than one.' : 'It lasts until the run ends.', W / 2, 146, 22, MUTED, { align: 'center' });
+  text(world.picksLeft > 1 ? 'You may take more than one.' : 'It lasts until the run ends.', W / 2, 146, 22, MUTED, { align: 'center' });
   offers.forEach((up, i) => {
     const r = cardRect(i, offers.length), on = i === selected, color = TAGS[up.tags[0]], cx = r.x + r.w / 2;
     const rise = (1 - Math.min(1, Math.max(0, age * 4 - i * 0.35))) ** 2;
@@ -331,18 +373,23 @@ export function renderUpgradePick(offers, selected, world, time, age) {
     if (on) { ctx.shadowColor = color; ctx.shadowBlur = 26; }
     panel(r.x, y, r.w, r.h, { fill: on ? 'rgba(18,26,52,0.97)' : 'rgba(8,13,30,0.92)', stroke: on ? color : 'rgba(132,148,186,0.4)', line: on ? 2.5 : 1, cut: 14 });
     ctx.restore();
-    const mate = synergyWith(world, up);
+    const mate = up.cursed ? null : synergyWith(world, up);
     if (r.low) { // badge beside the name
       drawBadge(up, r.x + 30, y + 32, 17 + (on ? Math.sin(time * 5) : 0), color, on);
       text(up.name, r.x + 56, y + 25, 23, on ? '#ffffff' : INK);
-      up.tags.forEach((t, k) => text(t, r.x + 56 + k * 58, y + 44, 16, TAGS[t]));
+      up.tags.forEach((t, k) => text(up.cursed ? 'CURSED' : t, r.x + 56 + k * 58, y + 44, 16, TAGS[t]));
       wrap(up.desc, 27).forEach((line, k) => text(line, r.x + 16, y + 72 + k * 17, 18, '#cbd6f2'));
     } else {
       drawBadge(up, cx, y + 48, 27 + (on ? Math.sin(time * 5) * 1.5 : 0), color, on);
       text(up.name, cx, y + 95, 24, on ? '#ffffff' : INK, { align: 'center' });
       const tagW = up.tags.length === 2 ? 58 : 0;
-      up.tags.forEach((t, k) => text(t, cx + (k - (up.tags.length - 1) / 2) * tagW, y + 115, 17, TAGS[t], { align: 'center' }));
+      up.tags.forEach((t, k) => text(up.cursed ? 'CURSED' : t, cx + (k - (up.tags.length - 1) / 2) * tagW, y + 115, 17, TAGS[t], { align: 'center' }));
       wrap(up.desc, 19).forEach((line, k) => text(line, cx, y + 141 + k * 17, 18, '#cbd6f2', { align: 'center' }));
+    }
+    if (up.cursed) {
+      const lines = wrap(up.price, r.low ? 30 : 19), h = 10 + lines.length * 15;
+      rect(r.x + 8, y + r.h - 8 - h, r.w - 16, h, color, 0.22);
+      lines.forEach((line, k) => text(line, cx, y + r.h - h + 5 + k * 15, 16, '#ff9db4', { align: 'center' }));
     }
     if (mate) {
       rect(r.x + 8, y + r.h - 32, r.w - 16, 22, color, 0.18);
@@ -380,7 +427,7 @@ export const menuRects = {
 // saved: the run waiting in the hangar, or null. pure: skill tree switched off for the next run.
 export function renderMenu(time, selected, progress, scores, saved, pure, threat, scrapArmed) {
   const ship = SHIPS[selected], unlocked = progress.unlockedShips.includes(selected);
-  text('Four landscapes. Four bosses. One tank of fuel.', W / 2, 150, 22, INK, { align: 'center' });
+  text('Four landscapes. Four bosses. One way home.', W / 2, 150, 22, INK, { align: 'center' });
 
   if (saved) {
     const own = SHIPS[saved.players[0].shipType || 0], { world } = saved;
@@ -394,8 +441,9 @@ export function renderMenu(time, selected, progress, scores, saved, pure, threat
     text('>', 394 + nudge, 262, 52, ship.color, { align: 'center' });
     text(ship.name, W / 2, 350, 40, unlocked ? ship.color : '#7a8199', { align: 'center', glow: unlocked ? 10 : 0 });
     if (unlocked) {
-      text(ship.ability, W / 2, 376, 20, INK, { align: 'center' });
-      text(`${ship.bombName}: ${ship.bombDesc}`, W / 2, 396, 18, '#ff9af6', { align: 'center' });
+      text(ship.ability, W / 2, 371, 19, INK, { align: 'center' });
+      text(`${ship.bombName}: ${ship.bombDesc}`, W / 2, 387, 17, '#ff9af6', { align: 'center' });
+      text(`Starts with ${UPGRADE_BY_ID[ship.card].name}`, W / 2, 403, 17, MINT, { align: 'center' });
     } else {
       text('LOCKED', W / 2, 376, 20, RED, { align: 'center' });
       text(ship.unlock, W / 2, 396, 18, INK, { align: 'center' });
@@ -585,7 +633,7 @@ export function renderLeaderboard(run, mode, scores, status, name, time) {
 }
 
 // ── Help ──
-export const HELP_PAGES = 6;
+export const HELP_PAGES = 7;
 export const helpRects = {
   link: { x: 100, y: H - 62, w: 280, h: 22 }, prev: { x: 20, y: H - 40, w: 120, h: 36 },
   next: { x: 340, y: H - 40, w: 120, h: 36 }, close: { x: 160, y: H - 40, w: 160, h: 36 },
@@ -601,7 +649,7 @@ export function renderHelp(page, muted) {
     head('CONTROLS', y); y += 34;
     for (const [a, b] of [['Fly', 'Mouse, WASD or arrows'], ['Fire', 'Left click or Space'], ['Ability', 'Right click or B'], ['Barrel roll', 'Shift, Q or E'], ['Cockpit view', 'V'], ['Pause', 'Esc'], ['Retry', 'R after you die'], ['Mute', 'M']]) { row(a, b, y); y += 24; }
     y += 18; head('FUEL IS EVERYTHING', y, GOLD); y += 34;
-    for (const s of ['It drains all the time. At zero you die.', 'Kills and fuel cells refill it.', 'Abilities use a stored charge first.', 'With no charge, they burn 25% of your fuel.', 'Let a shot graze past you to gain fuel.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    for (const s of ['At zero you lose a life and switch to a reserve.', 'Kills and fuel cells refill it.', 'Abilities use a stored charge first.', 'With no charge, they burn 25% of your fuel.', 'Let a shot graze past you to gain fuel.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
     y += 18; head('HAZARDS', y, '#ff8a1f'); y += 32;
     for (const s of ['Orange hoops mark the path a saw will take.', 'A hit strips your weapons and halves your fuel.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
   } else if (page === 1) {
@@ -619,7 +667,7 @@ export function renderHelp(page, muted) {
     y += 12; head('SWARM, BOSS, BREATHE', y, '#ff5af0'); y += 32;
     for (const s of ['A swarm hits at LV 5, 15, 25...', 'A boss arrives at LV 10, 20, 30...', 'After each one you rest, then pick a card.', 'Cards last for the run. Matching tags combine.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
     y += 12; head('READ THE BOSS', y, RED); y += 32;
-    for (const s of ['Beams show where each attack will land.', 'Wall: over or under. Hoop: stay inside.', 'When its core opens, it takes double damage.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    for (const s of ['Every landscape has its own. Marks show where', 'each attack will land, before it does.', 'Dreadnought: hit the core when it opens.', 'Whiteout: break its armour, then its core.', 'Cindermaw: hit it while it charges.', 'The Mirror: find the real one.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
   } else if (page === 3) {
     head('BARREL ROLL', y, '#ffffff'); y += 32;
     for (const s of ['Rolling knocks shots away. Press just as the ring', 'closes and turns white, and they fly back at the', 'enemy, with bonus fuel for you.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
@@ -628,6 +676,13 @@ export function renderHelp(page, muted) {
     y += 18; head('OVERDRIVE', y, GOLD); y += 32;
     for (const s of ['A rare gold star. For 10 seconds nothing can', 'hurt you and enemies run. Ram them.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
   } else if (page === 4) {
+    head('THE LANDSCAPE BITES', y, '#ffcf8f'); y += 32;
+    for (const s of ['Dust Canyon: storms push you and hide enemies.', 'Frost Rift: ice falls through the marked columns.', 'Ember Gorge: geysers. Fly over or around them.', 'They burn enemies too.', 'Crystal Hollow: crystals split every shot.', 'Yours come out hunting.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    y += 14; head('ENCOUNTERS', y, MINT); y += 32;
+    for (const s of ['Save a freighter and its escort joins you.', 'Bring down a gold raider before it escapes.', 'In the hangar, somebody may offer you a deal.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    y += 14; head('CURSED CARDS', y, TAGS.CURSE); y += 32;
+    for (const s of ['Stronger than anything else, at a price.', 'The price is written on the card.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+  } else if (page === 5) {
     head('SHIPS', y); y += 32;
     for (const s of SHIPS) {
       text(s.name, L, y, 22, s.color); text(s.ability, R - 20, y, 19, INK); y += 19;

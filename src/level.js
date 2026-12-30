@@ -1,8 +1,10 @@
-import { createEnemy, createPowerUp, createBoss, createHazard } from './entities.js';
+import { createEnemy, createPowerUp, createBoss, createHazard, SHIPS } from './entities.js';
 import { WORLD_W, WORLD_ALT } from './constants.js';
-import { SPAWNING, PACING, SHORTCUT, RUN } from './gameconfig.js';
+import { SPAWNING, PACING, SHORTCUT, RUN, CURSE, BOSS_BY_LANDSCAPE } from './gameconfig.js';
 import { LANDSCAPES, CONDITIONS, createRoute, routeValue, routeName } from './routes.js';
 import { applySkill, outfit } from './skills.js';
+import { calm } from './dangers.js';
+import { scheduleEncounter } from './encounters.js';
 import { scheduleShortcut } from './shortcut.js';
 import { sfxBossWarning, sfxRest, setMusicIntensity } from './audio.js';
 import { createWorldObjects } from './worldobjects.js';
@@ -69,12 +71,21 @@ export function createWorld({ skills = {}, pure = true, threat = 0, route = crea
     rerolls: 0,
     headStart: false,     // a card to pick before the next launch
     secondWind: false,
+    met: [],              // hangar visitors so far, see visitors.js
+    blackout: 0,          // frames in which enemies cannot shoot
     picksLeft: 1,         // cards to take from the current offer
+    picksOwed: 0,         // and from another one after it
     bonusOffer: false,    // the offer came from a skill, not from a peak
     enemies: [],
     bullets: [],
     powerups: [],
     hazards: [],
+    dangers: [],          // what the landscape and the bosses put in the way, see dangers.js
+    dangerTimer: 0,
+    weather: calm(),
+    encounter: null,      // see encounters.js
+    encounterAt: 0,
+    escort: false,        // a rescued pilot flies with you
     hazardTimer: 0,
     fuelRockTimer: 0,
     spawnTimer: 0,
@@ -130,6 +141,7 @@ export function enterRest(world, boss = false) {
   world.phaseTimer = 0;
   world.offerTaken = false;
   world.bossDown = boss;
+  if (boss) world.escort = false; // home safe
   world.banner = boss ? { text: `${routeName(world.route)} CLEAR`, sub: 'COLLECT YOUR SALVAGE', color: '#7dffc4', timer: 130 }
     : { text: 'SWARM CLEAR', sub: 'BREATHE', color: '#7dffc4', timer: 110 };
   sfxRest();
@@ -143,8 +155,9 @@ export function offerBonus(world) {
 
 // How many cards the offer that just opened is worth
 export function countPicks(world) {
-  if (world.bonusOffer || !world.bossDown) return 1;
-  return routeValue(world, 'bossCards') + (world.skills.doubleDown ? 1 : 0);
+  const pact = world.mods.pact ? CURSE.pactPicks : 0;
+  if (world.bonusOffer || !world.bossDown) return 1 + pact;
+  return routeValue(world, 'bossCards') + (world.skills.doubleDown ? 1 : 0) + pact;
 }
 
 // Called once the player has picked their last card
@@ -161,6 +174,7 @@ export function startRun(world, players) {
   const owned = Object.keys(world.skills);
   world.skills = {};
   for (const id of owned) applySkill(id, world, players);
+  world.mods[SHIPS[players[0].shipType || 0].card] = true;
   beginLandscape(world, players);
 }
 
@@ -175,23 +189,25 @@ export function nextLandscape(world, players, route) {
 function beginLandscape(world, players) {
   const level = world.sector * SPAWNING.bossEvery; // levels keep counting up through the run
   Object.assign(world, {
-    enemies: [], bullets: [], powerups: [], hazards: [], queue: [],
+    enemies: [], bullets: [], powerups: [], hazards: [], queue: [], dangers: [],
+    dangerTimer: 0, weather: calm(),
     boss: null, bombEffect: null, gap: null, tunnel: null, notice: null, graze: null,
     phase: 'build', phaseTimer: 0, spawnTimer: 40, hazardTimer: 0, fuelRockTimer: 0,
     gameTimer: level * SPAWNING.difficultyRampFrames, difficulty: level + 1,
     lastPeak: level, lastBossLevel: level,
-    bossDown: false, cleared: false, offerReady: false, offerTaken: false, bonusOffer: false,
+    bossDown: false, cleared: false, blackout: 0, offerReady: false, offerTaken: false, bonusOffer: false,
     salvageStock: 0, fade: 0, screenFlash: 0, hurtFlash: 0, hitStop: 0, bombSlowMo: 0,
     worldObjects: createWorldObjects(),
   });
   if (world.skills.reroll) world.rerolls = 1;
   outfit(world, players);
   scheduleShortcut(world, SHORTCUT.firstDelay);
+  scheduleEncounter(world);
   const alive = players.filter(p => p.alive);
   alive.forEach((p, i) => {
     p.x = p.prevX = WORLD_W / 2 - p.w / 2 + (i - (alive.length - 1) / 2) * 132;
     p.alt = p.prevAlt = WORLD_ALT / 2;
-    Object.assign(p, { vx: 0, valt: 0, lock: null, overdrive: 0, speedBoost: 0, rollTimer: 0, rollCooldown: 0, fireCooldown: 0, rocketCooldown: 0 });
+    Object.assign(p, { vx: 0, valt: 0, lock: null, overdrive: 0, speedBoost: 0, rollTimer: 0, rollCooldown: 0, fireCooldown: 0, rocketCooldown: 0, chill: 0, abilityWait: 0 });
     p.invincibleTimer = Math.max(p.invincibleTimer, 60);
   });
   const n = world.sector + 1, { landscape, conditions } = world.route;
@@ -231,7 +247,9 @@ export function updateGround(world, players) {
 }
 
 export function spawnEnemies(world) {
-  if (!world.boss && !world.bossDown) world.gameTimer++; // the level stands still for a boss
+  // The level stands still for a boss, and a boss waits for an encounter to end
+  const waiting = world.encounter && world.gameTimer + 1 >= ((world.sector + 1) * SPAWNING.bossEvery - 1) * SPAWNING.difficultyRampFrames;
+  if (!world.boss && !world.bossDown && !waiting) world.gameTimer++;
 
   // Ramp difficulty
   world.difficulty = 1 + Math.floor(world.gameTimer / SPAWNING.difficultyRampFrames);
@@ -246,7 +264,8 @@ export function spawnEnemies(world) {
     world.hazardTimer--;
     if (world.hazardTimer <= 0) {
       const rate = Math.max(SPAWNING.hazardMinRate, SPAWNING.hazardBaseRate - world.difficulty * SPAWNING.hazardRateReduction);
-      world.hazardTimer = (rate + Math.random() * rate * 0.5) / routeValue(world, 'hazards');
+      // Saws are at home in the desert. Elsewhere the landscape has its own ideas
+      world.hazardTimer = (rate + Math.random() * rate * 0.5) * (world.route.landscape ? 1.8 : 1) / routeValue(world, 'hazards');
       const x = 30 + Math.random() * (WORLD_W - 60);
       world.hazards.push(createHazard(x - 40, -40, randomAlt(60)));
     }
@@ -256,11 +275,12 @@ export function spawnEnemies(world) {
   const bossEvery = SPAWNING.bossEvery;
   const bossLevel = Math.floor(world.difficulty / bossEvery) * bossEvery;
   if (bossLevel >= bossEvery && bossLevel > world.lastBossLevel && !world.boss) {
-    world.boss = createBoss(bossLevel, routeValue(world, 'bossHp'));
+    world.boss = createBoss(bossLevel, routeValue(world, 'bossHp'), BOSS_BY_LANDSCAPE[world.route.landscape]);
     world.lastBossLevel = bossLevel;
     world.lastPeak = Math.max(world.lastPeak, bossLevel);
     world.phase = 'boss';
-    world.banner = { text: 'WARNING', sub: 'BOSS APPROACHING', color: '#ff44ff', timer: 110 };
+    world.dangers = [];
+    world.banner = { text: 'WARNING', sub: `${world.boss.name} APPROACHING`, color: '#ff44ff', timer: 110 };
     sfxBossWarning();
     setMusicIntensity(2);
     return; // Don't spawn regular enemies on boss spawn frame
@@ -287,7 +307,7 @@ export function spawnEnemies(world) {
   // Don't spawn during boss fight
   if (world.boss) return;
 
-  let rateMult = 1 / routeValue(world, 'spawns');
+  let rateMult = (world.encounter ? 1.7 : 1) / routeValue(world, 'spawns');
   if (world.phase === 'surge') {
     if (--world.phaseTimer <= 0) { enterRest(world); return; }
     if (world.phaseTimer > PACING.surgeFrames) return; // the quiet before it hits

@@ -35,6 +35,7 @@ export const SHIP_CONFIGS = [
   {
     name: 'SCOUT',
     color: '#19f0d0',
+    card: 'grazecoil',           // every ship starts with a card of its own
     ability: '-20% fuel burn',
     unlock: 'Always available',
     unlockCheck: () => true,
@@ -45,6 +46,7 @@ export const SHIP_CONFIGS = [
   {
     name: 'FALCON',
     color: '#ffc23d',
+    card: 'shockroll',
     ability: '+50% speed, kill rush',
     unlock: 'Score 5000+',
     unlockCheck: (p) => p.highScore >= 5000,
@@ -56,6 +58,7 @@ export const SHIP_CONFIGS = [
   {
     name: 'FORTRESS',
     color: '#5aa2ff',
+    card: 'barrier',
     ability: '+1 dmg, +2 shield, slow',
     unlock: 'Reach LV15',
     unlockCheck: (p) => p.maxDifficulty >= 15,
@@ -69,6 +72,7 @@ export const SHIP_CONFIGS = [
   {
     name: 'STRIKER',
     color: '#ff5560',
+    card: 'payload',
     ability: 'Spread2+rapid, 2 lives',
     unlock: '500 total kills',
     unlockCheck: (p) => p.totalKills >= 500,
@@ -81,6 +85,7 @@ export const SHIP_CONFIGS = [
   {
     name: 'PHANTOM',
     color: '#b57bff',
+    card: 'tesla',
     ability: 'Kills pause fuel drain',
     unlock: 'Reach LV25',
     unlockCheck: (p) => p.maxDifficulty >= 25,
@@ -205,7 +210,7 @@ export const ENEMIES = {
 export const BOSS = {
   baseHp: 40,
   hpPerLevel: 14,
-  hpPerLevelSq: 2,           // keeps pace with stacked upgrades: LV10 380, LV20 1120, LV30 2260
+  hpPerLevelSq: 3.4,         // keeps pace with stacked upgrades: LV10 520, LV20 1680, LV30 3520
   speed: 0.8,
   baseScore: 500,
   scorePerLevel: 30,
@@ -214,7 +219,12 @@ export const BOSS = {
   recoverFrames: 45,
   recoverDamageMult: 2,
   enrageBelow: 0.35,         // HP ratio where idle time halves
-  windup: { spread: 38, aimed: 46, ring: 54 },  // each attack has its own tell
+  // each attack has its own tell
+  windup: { spread: 38, aimed: 46, ring: 54, icefall: 34, freeze: 56, dive: 36, charge: 54, spit: 32, mirror: 40, sweep: 54 },
+  // Soft limit on damage: past this share of its health in a short time, the rest counts for less.
+  // Without it the strongest builds end a fight before the boss has done anything.
+  heatLimit: 0.05, heatCool: 0.0009, heatMult: 0.3,
+  diveHalf: 58,              // half the width of what comes up out of the ground
   aimLockFrames: 14,         // aim stops tracking this long before firing
   wallShots: 9,              // spread: a line of shots, flat (fly over or under) then upright
   hoopShots: 16,             // ring: a hoop to stay inside of
@@ -223,6 +233,34 @@ export const BOSS = {
   mediumAt: 20,              // unlocks the ring attack
   largeAt: 30,
 };
+
+// Which boss guards which landscape. hp: share of the usual health. from: smallest tier that uses an attack.
+export const BOSS_BY_LANDSCAPE = ['dreadnought', 'whiteout', 'cindermaw', 'mirror'];
+export const BOSS_KINDS = {
+  dreadnought: { name: 'DREADNOUGHT', attacks: ['spread', 'aimed', 'ring'], from: { ring: 2 }, hp: 1, width: 1 },
+  whiteout: { name: 'WHITEOUT', attacks: ['icefall', 'aimed', 'freeze'], hp: 0.72, width: 0.95,
+    armor: 0.28, exposed: 240 },            // armour as a share of its health, and how long it stays open without
+  cindermaw: { name: 'CINDERMAW', attacks: ['charge', 'spit', 'dive'], hp: 0.85, width: 0.62, recover: 95 },
+  mirror: { name: 'THE MIRROR', attacks: ['mirror', 'sweep', 'ring'], hp: 0.85, width: 0.8, recover: 100 },
+};
+
+// ── Landscape dangers ── see dangers.js. every: frames between them, count + perLandscape: how many at once
+export const DANGER = {
+  storm: { every: 1100, length: 600, push: 1.5, aimBlur: 2.2, count: 1, perLandscape: 0 },
+  icicle: { every: 330, count: 2, perLandscape: 0.7, warn: 52, speed: 15, radius: 22 },
+  geyser: { every: 300, count: 2, perLandscape: 0.6, radius: 34, topMin: 120, topMax: 230, damage: 5 },
+  crystal: { every: 330, count: 2, perLandscape: 0.6, speed: 2.5, radius: 34, hp: 7, refract: 0.8, fuelChance: 0.3 },
+  frost: { life: 190, limit: 64 },          // limit: about a second inside
+};
+
+// ── Encounters ── see encounters.js
+export const ENCOUNTER = { chance: 0.65, raiders: 4, allyHp: 26, bountyHp: 9, bountyFrames: 840, escortDamage: 1 };
+
+// ── Visitors ── see visitors.js
+export const VISITOR = { chance: 0.65 };
+
+// ── Cursed cards ── how often one takes the last place in an offer
+export const CURSE = { chance: 0.16, pactPicks: 1, redlineRate: 1.5, redlineBurn: 1.35, unstableTank: 0.7, unstableCooldown: 480, lodePull: 0.035 };
 
 // ── Bullet Damage ──
 export const DAMAGE = {
@@ -239,8 +277,8 @@ export const SPAWNING = {
   difficultyRampFrames: 600,  // frames per difficulty level (~10s)
   // Enemy HP scaling: enemies get tougher at higher levels
   hpScaleStart: 10,           // difficulty level where HP scaling begins
-  hpScaleRate: 0.10,          // +10% HP per level above hpScaleStart
-  hpScaleAccel: 0.004,        // extra HP per level squared, so no build stays safe forever
+  hpScaleRate: 0.13,          // +13% HP per level above hpScaleStart
+  hpScaleAccel: 0.007,        // extra HP per level squared, so no build stays safe forever
   // Enemy speed scaling
   speedScaleStart: 15,
   speedScaleRate: 0.05,       // +5% speed per level above speedScaleStart
@@ -274,8 +312,8 @@ export const ENEMY_BULLET = {
   speed: 3.6,
   speedPerLevel: 0.05,       // faster shots later on, up to maxSpeed
   maxSpeed: 6,
-  ratePerLevel: 0.016,       // and more of them: each level shortens the pause between shots
-  minPause: 0.4,             // down to this share of it
+  ratePerLevel: 0.02,       // and more of them: each level shortens the pause between shots
+  minPause: 0.33,             // down to this share of it
   leadFrom: 8,               // from this level on, enemies aim ahead of your movement
   aimError: 26,              // how far off target a normal shot may be
   minRange: 190,             // enemies hold fire when closer than this
@@ -287,12 +325,13 @@ export const FUEL = {
   startFuel: 1000,
   burnRate: 0.5,              // base fuel consumed per tick (~33 seconds to empty)
   burnRateScaleStart: 8,      // difficulty level where burn rate starts increasing
-  burnRateScale: 0.026,        // extra burn per tick per difficulty level above scaleStart
+  burnRateScale: 0.012,        // extra burn per tick per difficulty level above scaleStart
   fuelPerKill: 5,             // fuel restored per enemy kill
   fuelPickupAmount: 80,       // fuel from pickup item
   // Reserved: adaptive algorithm in physics.js controls fuel pickup chance
   fuelPickupChance: 0.08,     // 8% base chance in adaptive algorithm
   warningThreshold: 0.25,     // flash warning below 25%
+  reserve: 0.4,               // running dry costs a life and leaves this much, the last life has no reserve
 };
 
 // ── Hazard ──
@@ -413,7 +452,7 @@ export const RUN = {
 export const ENDLESS = { enemyHp: 0.6, bossHp: 0.8, spawns: 0.1, fireRate: 0.1, shotSpeed: 0.06, burn: 0.14 };
 
 // ── Threat ── opens one step per win, chosen on the menu. Added once per step.
-export const THREAT = { max: 5, enemyHp: 0.4, bossHp: 0.4, fireRate: 0.15, shotSpeed: 0.07, burn: 0.12, hazards: 0.2, pay: 0.25, score: 0.2 };
+export const THREAT = { max: 5, enemyHp: 0.4, bossHp: 0.4, fireRate: 0.15, shotSpeed: 0.07, burn: 0.08, hazards: 0.2, dangers: 0.15, pay: 0.25, score: 0.2 };
 
 // ── What the skills are worth ── (see skills.js)
 export const SKILL = {
@@ -423,6 +462,17 @@ export const SKILL = {
   scavenger: 1.25,
   quartermaster: 1.7,
   pathfinderReach: 1.5,
+  // Ship skills
+  recyclerFuel: 9, recyclerMax: 260,
+  lightTouch: 1.9,
+  blackoutFrames: 300,
+  ramjetFuel: 28,
+  slipstreamWait: 480,
+  deepShields: 8, deepStart: 3,
+  lastStand: 1.6,
+  feederKills: 25,
+  shatter: 2,
+  reaperFrames: 12, reaperMax: 200,
   overclockFrames: 300,
   overclockPity: 9,
   secondWindFuel: 0.4,

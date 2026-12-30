@@ -11,6 +11,7 @@ import { spawnParticles, spawnExplosion, spawnRing, spawnArc, spawnPopup } from 
 import { rollDrops } from './drops.js';
 import { routeValue } from './routes.js';
 import { shotDamageMult } from './upgrades.js';
+import { hittable, bossWeakness, shatterArmor } from './bosses.js';
 import {
   sfxHit, sfxExplosion, sfxPlayerHit, sfxBossExplosion, resetBossDeathPitch, setMusicIntensity,
   sfxArmorHit, sfxComboStep, sfxComboTier, sfxComboLost, sfxZap, sfxShield, sfxSecondWind,
@@ -56,9 +57,13 @@ export function comboMult(world) {
 export function comboWindow(world) {
   return COMBO.window + (world.mods.adrenaline ? 60 : 0);
 }
-function raiseCombo(world, at) {
+function raiseCombo(world, scorer) {
   const before = comboMult(world);
   world.combo.count++;
+  if (world.skills.feeder && scorer && world.combo.count % SKILL.feederKills === 0 && scorer.bombs < 5) {
+    scorer.bombs++;
+    world.notice = { text: 'ABILITY +1', color: '#ff9af6', timer: 50 };
+  }
   world.combo.timer = comboWindow(world);
   world.combo.best = Math.max(world.combo.best, world.combo.count);
   world.combo.pulse = 10;
@@ -96,9 +101,11 @@ export function nearestPlayer(players, x) {
 
 // ── Damage ──
 // opts: fire, oil, shock (apply status), depth (chain length so far), quiet (damage over time)
+const frozenMult = (world) => world.skills.shatter && world.bombEffect && world.bombEffect.type === 'void' ? SKILL.shatter : 1;
+
 export function damageEnemy(world, players, e, dmg, scorer, opts = {}) {
   if (!e.alive) return;
-  e.hp -= dmg;
+  e.hp -= dmg * frozenMult(world);
   if (opts.oil) e.oil = OIL_FRAMES;
   if (opts.fire) e.burn = BURN_FRAMES;
   if (opts.shock) {
@@ -117,12 +124,18 @@ export function killEnemy(world, players, e, scorer, depth = 0) {
   e.alive = false;
   world.enemiesKilled++;
   const at = centerOf(e), { x, y, alt } = at;
-  raiseCombo(world, at);
+  raiseCombo(world, scorer);
   const points = addScore(world, scorer, e.score);
   if (points >= 20) spawnPopup(`+${points}`, x, y, alt, comboMult(world) > 1 ? '#ffe14d' : '#cfe0ff', points >= 150 ? 22 : 16);
   spawnExplosion(x, y, alt, Math.max(e.w, e.vh * 2), enemyColor(e.enemyType));
   sfxExplosion(heard(x, y));
   rollDrops(world, e, players, scorer);
+  const fx = world.bombEffect;
+  if (world.skills.reaper && fx && fx.type === 'void' && (fx.extra || 0) < SKILL.reaperMax) {
+    fx.timer += SKILL.reaperFrames;
+    fx.extra = (fx.extra || 0) + SKILL.reaperFrames;
+    if (scorer) scorer.invincibleTimer = Math.max(scorer.invincibleTimer, fx.timer);
+  }
 
   const burning = e.burn > 0;
   if (e.explosionRadius) {
@@ -168,7 +181,7 @@ export function explode(world, players, at, radius, dmg, scorer, opts = {}) {
     if (e.alive && distance(centerOf(e), at) < radius + e.w * 0.25) damageEnemy(world, players, e, dmg, scorer, opts);
   }
   const b = world.boss;
-  if (b && b.alive && distance(centerOf(b), at) < radius + b.w * 0.4) damageBoss(world, dmg, at, opts);
+  if (hittable(b) && distance(centerOf(b), at) < radius + b.w * 0.4) damageBoss(world, dmg, at, opts);
 }
 
 // Lightning to the closest targets
@@ -187,7 +200,7 @@ export function zap(world, players, from, targets, dmg, scorer, depth = 0, range
   }
   const b = world.boss;
   let struck = near.length > 0;
-  if (near.length < targets && b && b.alive && distance(centerOf(b), from) < range + b.w / 2) {
+  if (near.length < targets && hittable(b) && distance(centerOf(b), from) < range + b.w / 2) {
     spawnArc(from, centerOf(b));
     damageBoss(world, dmg, centerOf(b), { shock: true });
     struck = true;
@@ -197,9 +210,20 @@ export function zap(world, players, from, targets, dmg, scorer, depth = 0, range
 
 export function damageBoss(world, dmg, at, opts = {}) {
   const boss = world.boss;
-  if (!boss || !boss.alive) return;
-  const open = boss.phase === 'recover';
-  boss.hp -= dmg * (open ? BOSS.recoverDamageMult : 1);
+  if (!hittable(boss)) return;
+  if (boss.heat > boss.maxHp * BOSS.heatLimit) dmg *= BOSS.heatMult;
+  boss.heat += dmg;
+  if (boss.armor > 0) { // nothing gets through the plates, but fire eats them
+    boss.armor -= dmg * (opts.fire || boss.burn > 0 ? 1.5 : 1);
+    if (opts.fire) boss.burn = BURN_FRAMES;
+    boss.armorHit = 6;
+    if (!opts.quiet) { spawnParticles(at.x, at.y, at.alt, '#dff4ff', 4, 3); holdCombo(world); sfxArmorHit(heard(at.x, at.y)); }
+    if (boss.armor <= 0) shatterArmor(world, boss);
+    return;
+  }
+  const weak = bossWeakness(boss), open = weak > 1;
+  boss.hp -= dmg * weak * frozenMult(world);
+  boss.mirrorHurt += dmg;
   if (opts.oil) boss.oil = OIL_FRAMES;
   if (opts.fire) boss.burn = BURN_FRAMES;
   if (opts.shock && world.mods.conductor && boss.oil > 0) boss.burn = BURN_FRAMES;
@@ -217,6 +241,7 @@ export function damageBoss(world, dmg, at, opts = {}) {
     boss.deathTimer = 120;
     world.hitStop = 8;
     world.bullets = world.bullets.filter(b => b.owner !== 'enemy');
+    world.dangers = []; // nothing it left behind may take the win away
     setMusicIntensity(1);
     resetBossDeathPitch();
     sfxBossExplosion(heard(centerX(boss), boss.y));
@@ -234,10 +259,14 @@ export function hurtPlayer(world, players, p, cause, loseUpgrade = false) {
     spawnRing(x, y, alt, 60, C.powerup, 14);
     sfxShield();
     if (world.mods.barrier) explode(world, players, at, 260, 3, p);
+    if (world.skills.aftershock) {
+      world.bullets = world.bullets.filter(b => b.owner !== 'enemy' || (spawnParticles(b.x, b.y, b.alt, '#5aa2ff', 2, 2), false));
+      spawnRing(x, y - 60, alt, 480, '#5aa2ff', 26);
+    }
     return 2;
   }
-  p.lives--;
-  p.invincibleTimer = PLAYER.invincFrames;
+  p.lives = Math.max(0, p.lives - (world.mods.glass ? 2 : 1));
+  p.invincibleTimer = PLAYER.invincFrames * (world.skills.ghost ? 2 : 1);
   breakCombo(world);
   sfxPlayerHit();
   world.hurtFlash = 24;

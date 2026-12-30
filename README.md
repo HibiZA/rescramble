@@ -24,7 +24,7 @@ Shots bend slightly toward whatever is under the crosshair. A pale ring around a
 
 - Enemies come in waves that get harder over time
 - Killing enemies gives you score and restores fuel
-- Fuel drains constantly and faster each level — if it hits zero, you're done
+- Fuel drains constantly and faster each level. Running dry costs a life and switches you to a reserve tank
 - Powerups drop from kills: spread, rapid, rockets, shields, speed, ability charges
 - Spread and rapid fire level up with each pickup (up to LV3 and LV2)
 - A swarm hits at levels 5, 15, 25... and a boss at 10, 20, 30...
@@ -42,9 +42,21 @@ Shots bend slightly toward whatever is under the crosshair. A pale ring around a
 | **Hangar** | Refuels you for free. Repair lives, open the skill tree, and pick the next route |
 | **Routes** | Each has a condition such as thin air, more saws or a tougher boss. Harder ones pay more salvage |
 | **Salvage** | Dropped by enemies, bosses and shortcuts. You keep it when you die |
-| **Skill tree** | 27 permanent skills in three branches: weapons, ship and salvage. Mostly new options: new cards, a fourth card, rerolls, a second wind |
+| **Skill tree** | 27 permanent skills in three branches: weapons, ship and salvage. Mostly new options: new cards, a fourth card, rerolls, a second wind. Another 15 belong to the ships, three each |
+| **Visitors** | Some hangar stops have somebody waiting with a deal: a trader, a mechanic, a gambler and others. There is always a way to say no |
 | **Threat** | Every win opens a harder level, up to 5, with more salvage and score |
 | **Without skills** | `P` on the menu. Every card is open, no skill counts, separate leaderboard |
+
+### The Landscapes
+
+| | Danger | Boss |
+|---|---|---|
+| **Dust Canyon** | Sandstorms push you around and hide enemies | **Dreadnought**: walls, aimed shots and hoops. Hit its core when it opens |
+| **Frost Rift** | Ice falls through marked columns of sky | **Whiteout**: freezes parts of the sky. Break its armour first |
+| **Ember Gorge** | Geysers: fly over or around them. They burn enemies too | **Cindermaw**: charges down the canyon and bursts out of the ground below you. Hit it while it charges |
+| **Crystal Hollow** | Crystals split every shot, yours and theirs | **The Mirror**: three images, one real. Its beam has a gap, or roll through it |
+
+Halfway through a landscape you may run into a freighter under attack (save it and its escort flies with you) or a gold raider worth a lot of salvage.
 
 Run tuning is in `RUN`, `ENDLESS`, `THREAT` and `SKILL` in `src/gameconfig.js`, skills in `src/skills.js`, routes in `src/routes.js`.
 
@@ -53,7 +65,7 @@ Run tuning is in `RUN`, `ENDLESS`, `THREAT` and `SKILL` in `src/gameconfig.js`, 
 | Mechanic | How it works here |
 |----------|-------------------|
 | **Combo meter** | Kills raise a multiplier up to x5. Hits hold the 2s timer, losing a life ends it |
-| **Pick one of three** | 19 cards, offered after every swarm and boss. 8 of them have to be unlocked in the skill tree |
+| **Pick one of three** | 19 cards, offered after every swarm and boss. 8 of them have to be unlocked in the skill tree. Now and then a cursed card turns up: stronger than anything else, at a price |
 | **Synergy** | Upgrades have tags and react to each other: oil makes fire do triple damage, lightning ignites oil, burning kills explode bigger |
 | **One resource, two uses** | Abilities use a stored charge first, then burn 25% of the fuel that keeps you alive |
 | **Risk and reward** | Let a shot graze past you to gain fuel and keep your combo |
@@ -71,13 +83,13 @@ The simulation is a corridor with three axes: `x` across, `alt` up, `y` distance
 
 Each ship plays differently. You start with the **Scout** and unlock the rest by hitting milestones.
 
-| Ship | Passive | Ability | Unlock |
-|------|---------|---------|--------|
-| **Scout** | -20% fuel burn | EMP Blast — clears bullets, damages all enemies | Default |
-| **Falcon** | +50% speed, kills grant speed burst | Sonic Dash — invincible dash that damages on contact | Score 5,000+ |
-| **Fortress** | +1 bullet damage, +2 shields, slower | Wall — shield row blocks bullets for 5s | Reach LV15 |
-| **Striker** | Starts with Spread 2 + Rapid 1, only 2 lives | Mega Burst — 20 bullets in all directions | 500+ total kills |
-| **Phantom** | Kills pause fuel drain for 0.5s | Void — freeze all enemies for 3s | Reach LV25 |
+| Ship | Starts with | Passive | Ability | Unlock |
+|------|------|---------|---------|--------|
+| **Scout** | Graze Coil | -20% fuel burn | EMP Blast — clears bullets, damages all enemies | Default |
+| **Falcon** | Shock Roll | +50% speed, kills grant speed burst | Sonic Dash — invincible dash that damages on contact | Score 5,000+ |
+| **Fortress** | Barrier | +1 bullet damage, +2 shields, slower | Wall — shield row blocks bullets for 5s | Reach LV15 |
+| **Striker** | Payload | Starts with Spread 2 + Rapid 1, only 2 lives | Mega Burst — 20 bullets in all directions | 500+ total kills |
+| **Phantom** | Tesla | Kills pause fuel drain for 0.5s | Void — freeze all enemies for 3s | Reach LV25 |
 
 ## Running Locally
 

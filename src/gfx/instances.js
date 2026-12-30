@@ -3,7 +3,6 @@
 // goes out in a single draw call.
 
 import * as THREE from 'three';
-import { MODELS } from './models.js';
 import { detailTexture } from './detail.js';
 
 // Physically based surfaces with fine detail worked out per pixel, plus accent paint,
@@ -144,13 +143,13 @@ export function inView(frustum, x, y, z, radius) {
 
 export class ModelSet {
   // names: which models this set can draw. view: optional frustum to cull against.
-  constructor(parent, { names = Object.keys(MODELS), view = null } = {}) {
+  constructor(parent, table, { names = Object.keys(table), view = null } = {}) {
     this.material = createHullMaterial();
     this.parent = parent;
     this.view = view;
     this.pools = {};
     for (const name of names) {
-      const [factory, capacity] = MODELS[name];
+      const [factory, capacity] = table[name];
       this.pools[name] = new Pool(parent, factory(), this.material, capacity, view);
     }
   }

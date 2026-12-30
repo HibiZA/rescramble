@@ -4,8 +4,9 @@
 
 import * as THREE from 'three';
 
-const HALF_WIDTH = 1500, AHEAD = 4700, BEHIND = 260, CELL = 38, COLS = 84;
+const HALF_WIDTH = 1500, AHEAD = 4700, BEHIND = 260, CELL = 25, COLS = 124;
 const ROWS = Math.round((AHEAD + BEHIND) / CELL);
+const SOFTNESS = '0.6'; // 0 = hard facets, 1 = smooth hills
 export const MAX_LIGHTS = 4;
 export const SUN = new THREE.Vector3(-0.52, 0.5, -0.69).normalize();
 
@@ -45,36 +46,47 @@ export function groundHeight(x, s, terrace) {
   const wall = smooth(0, 300, Math.abs(x) - edge);
   let rise = wall * (190 + ridge * 330 + n * 120);
   const step = 78;
-  rise = mix(rise, (Math.floor(rise / step) + smooth(0.62, 1, rise / step - Math.floor(rise / step))) * step, terrace);
+  rise = mix(rise, (Math.floor(rise / step) + smooth(0.45, 1, rise / step - Math.floor(rise / step))) * step, terrace);
   return h + rise;
 }
 
 const vertexShader = /* glsl */`
+  const float CELL = ${CELL.toFixed(1)};
   uniform float uScroll, uTerrace; uniform highp sampler2D uNoise;
-  varying vec3 vPos; varying float vRiver, vAlong; flat varying float vFacet;
+  varying vec3 vPos; varying vec3 vSmooth; varying float vRiver, vAlong; flat varying float vFacet;
   float at(ivec2 p) { return texelFetch(uNoise, p & ${N - 1}, 0).r; }
   float noise(vec2 p) {
     ivec2 i = ivec2(floor(p)); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
     return mix(mix(at(i), at(i + ivec2(1, 0)), f.x), mix(at(i + ivec2(0, 1)), at(i + ivec2(1, 1)), f.x), f.y);
   }
-  void main() {
-    float x = position.x, s = uScroll - position.z;
-    // Nudge every vertex its own way, so the ground breaks into irregular facets. The nudge
-    // belongs to the place, not the grid row, or the land would twitch as it scrolls.
-    ivec2 id = ivec2(int(floor(position.x * 0.13)), int(floor(s / 38.0 + 0.5)));
-    float loose = smoothstep(220.0, 360.0, abs(x));
-    x += (at(id) - 0.5) * mix(12.0, 34.0, loose);
+  // Height of the land, and how much of this spot is river
+  vec2 land(float x, float s) {
     float c = sin(s * 0.0011) * 62.0 + sin(s * 0.0027 + 1.0) * 34.0;
     float n = noise(vec2(x * 0.0085 + 40.0, s * 0.0085)) * 0.62 + noise(vec2(x * 0.024 + 9.0, s * 0.024)) * 0.38;
     float ridge = 1.0 - abs(noise(vec2(x * 0.0034 + 70.0, s * 0.0034)) * 2.0 - 1.0);
-    float h = -104.0 + n * 52.0 - 34.0 * smoothstep(92.0, 34.0, abs(x - c));
+    float bank = 1.0 - smoothstep(34.0, 92.0, abs(x - c));
+    float h = -104.0 + n * 52.0 - 34.0 * bank;
     float edge = 318.0 + noise(vec2(s * 0.0048, x > 0.0 ? 11.5 : 47.5)) * 150.0;
     float wall = smoothstep(0.0, 300.0, abs(x) - edge);
     float rise = wall * (190.0 + ridge * 330.0 + n * 120.0);
     float k = rise / 78.0;
-    rise = mix(rise, (floor(k) + smoothstep(0.62, 1.0, fract(k))) * 78.0, uTerrace);
-    vRiver = smoothstep(62.0, 50.0, abs(x - c));
-    vPos = vec3(x, mix(h, -112.0, vRiver) + rise + (at(id + 61) - 0.5) * 34.0 * loose, position.z + (at(id + 29) - 0.5) * 20.0 * loose);
+    rise = mix(rise, (floor(k) + smoothstep(0.45, 1.0, fract(k))) * 78.0, uTerrace);
+    float river = 1.0 - smoothstep(50.0, 62.0, abs(x - c));
+    return vec2(mix(h, -112.0, river) + rise, river);
+  }
+  void main() {
+    float x = position.x, s = uScroll - position.z;
+    // Nudge every vertex its own way, so the ground breaks into irregular facets. The nudge
+    // belongs to the place, not the grid row, or the land would twitch as it scrolls.
+    ivec2 id = ivec2(int(floor(position.x * 0.13)), int(floor(s / CELL + 0.5)));
+    float loose = smoothstep(220.0, 360.0, abs(x));
+    x += (at(id) - 0.5) * mix(7.0, 15.0, loose);
+    vec2 here = land(x, s);
+    vRiver = here.y;
+    vPos = vec3(x, here.x + (at(id + 61) - 0.5) * 15.0 * loose, position.z + (at(id + 29) - 0.5) * 9.0 * loose);
+    // Slope of the underlying land, to soften the facets with
+    const float e = 20.0;
+    vSmooth = normalize(vec3(here.x - land(x + e, s).x, e, land(x, s + e).x - here.x));
     vAlong = s;
     vFacet = at(ivec2(floor(vec2(x * 0.31, s * 0.27)))); // one value per triangle
     gl_Position = projectionMatrix * modelViewMatrix * vec4(vPos, 1.0);
@@ -84,17 +96,18 @@ const fragmentShader = /* glsl */`
   uniform vec3 uLow, uMid, uHigh, uRiver, uSkyLow, uLight, uShade, uSunDir;
   uniform float uTime, uGlow;
   uniform vec4 uLights[${MAX_LIGHTS}]; uniform vec3 uLightColors[${MAX_LIGHTS}];
-  varying vec3 vPos; varying float vRiver, vAlong; flat varying float vFacet;
+  varying vec3 vPos; varying vec3 vSmooth; varying float vRiver, vAlong; flat varying float vFacet;
   float hash(vec2 p) { p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
   void main() {
-    vec3 n = normalize(cross(dFdx(vPos), dFdy(vPos))); // one normal per triangle: crisp facets
+    vec3 n = normalize(cross(dFdx(vPos), dFdy(vPos))); // one normal per triangle
     if (n.y < 0.0) n = -n;
+    n = normalize(mix(n, normalize(vSmooth), ${SOFTNESS}));
     float up = smoothstep(0.35, 0.85, n.y);
     float t = smoothstep(-110.0, 430.0, vPos.y);
     vec3 cliff = mix(uLow, uMid, 0.35 + 0.65 * smoothstep(0.0, 0.5, t));
     vec3 top = mix(uMid, uHigh, smoothstep(0.0, 0.55, t) * 0.8 + 0.12);
     vec3 base = mix(cliff, top, up);
-    base *= 0.91 + 0.18 * vFacet; // each facet a touch different
+    base *= 0.95 + 0.1 * vFacet; // each facet a touch different
     float sun = max(dot(n, uSunDir), 0.0);
     vec3 col = base * (uShade * (0.5 + 0.35 * n.y) + uLight * sun * 1.75);
 

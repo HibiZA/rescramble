@@ -10,26 +10,38 @@
 // ═══════════════════════════════════════════════════════
 
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const HULL = '#b9c4d6', PANEL = '#6d7a92', DARK = '#262d3d', GLASS = '#0b1830';
 const EHULL = '#7d86a3', EPANEL = '#4b5270', EDARK = '#232739';
 
 const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
-const cyl = (rt, rb, h, seg = 8) => new THREE.CylinderGeometry(rt, rb, h, seg);
-const disc = (r, h, seg = 8) => cyl(r, r, h, seg).rotateX(Math.PI / 2); // faces the camera
-const ball = (r, detail = 1) => new THREE.IcosahedronGeometry(r, detail);
-const ring = (r, tube, seg = 24, arc = Math.PI * 2) => new THREE.TorusGeometry(r, tube, 6, seg, arc);
-const cone = (r, h, seg = 6) => new THREE.ConeGeometry(r, h, seg);
+const cyl = (rt, rb, h, seg = 12) => new THREE.CylinderGeometry(rt, rb, h, seg);
+const disc = (r, h, seg = 14) => cyl(r, r, h, seg).rotateX(Math.PI / 2); // faces the camera
+const ball = (r, detail = 2) => new THREE.IcosahedronGeometry(r, detail);
+const ring = (r, tube, seg = 30, arc = Math.PI * 2) => new THREE.TorusGeometry(r, tube, 8, seg, arc);
+const cone = (r, h, seg = 9) => new THREE.ConeGeometry(r, h, seg);
 
 // Beveled plate from an outline
 function plate(points, depth, bevel = 0.9) {
   const shape = new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x, y)));
   const g = new THREE.ExtrudeGeometry(shape, {
     depth: Math.max(0.01, depth - bevel * 2), steps: 1,
-    bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelOffset: -bevel, bevelSegments: 1,
+    bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelOffset: -bevel, bevelSegments: 2,
   });
   return g.translate(0, 0, -depth / 2 + bevel);
+}
+
+// Shading halfway between hard facets and a smooth surface. Real edges stay crisp.
+const SOFTNESS = 0.6, CREASE = 0.75;
+function soften(g) {
+  const facet = g.attributes.normal.array, smooth = toCreasedNormals(g, CREASE).attributes.normal.array;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < facet.length; i += 3) {
+    v.fromArray(facet, i).multiplyScalar(1 - SOFTNESS);
+    v.x += smooth[i] * SOFTNESS; v.y += smooth[i + 1] * SOFTNESS; v.z += smooth[i + 2] * SOFTNESS;
+    v.normalize().toArray(facet, i);
+  }
 }
 
 class Model {
@@ -68,7 +80,8 @@ class Model {
     out.setAttribute('position', g.attributes.position);
     out.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     out.setAttribute('aMask', new THREE.BufferAttribute(mask, 2));
-    out.computeVertexNormals(); // non-indexed, so this gives crisp facets
+    out.computeVertexNormals(); // non-indexed, so this gives one normal per facet
+    soften(out);
     this.parts.push(out);
   }
 
@@ -244,13 +257,14 @@ function mine() {
 }
 
 // Lumpy rock: push each corner in or out, the same way for every triangle sharing it
-function rockGeometry(radius, seed, squash = 0.8) {
-  const g = new THREE.IcosahedronGeometry(radius, 1);
+function rockGeometry(radius, seed, squash = 0.8, detail = 2) {
+  const g = new THREE.IcosahedronGeometry(radius, detail);
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const n = Math.sin(x * 0.9 + seed) * Math.cos(y * 1.1 + seed * 2) * Math.sin(z * 0.8 + seed * 3);
-    const k = 1 + n * 0.34;
+    const u = 13 / radius; // same lumps at every size
+    const n = Math.sin(x * u * 0.42 + seed) * Math.cos(y * u * 0.5 + seed * 2) + 0.4 * Math.sin(z * u * 0.8 + seed * 3) * Math.cos(x * u * 0.9 + seed);
+    const k = 1 + n * 0.17;
     p.setXYZ(i, x * k, y * k, z * k * squash);
   }
   return g;
@@ -258,8 +272,8 @@ function rockGeometry(radius, seed, squash = 0.8) {
 
 function fuelRock() {
   const m = new Model();
-  m.add(rockGeometry(13, 4), { at: [-10, 2, -2], scale: [0.72, 1, 0.8], color: '#4b4a40' });
-  m.add(rockGeometry(13, 9), { at: [10, -2, -2], scale: [0.72, 1, 0.8], color: '#54503f' });
+  m.add(rockGeometry(12, 4), { at: [-11.5, 2, -3], scale: [0.6, 0.95, 0.62], color: '#4b4a40' });
+  m.add(rockGeometry(12, 9), { at: [11.5, -2, -3], scale: [0.6, 0.95, 0.62], color: '#54503f' });
   m.add(cyl(5.4, 5.4, 19, 10), { at: [0, 0, 3], color: '#8f9a5e' });
   for (const y of [-6, 0, 6]) m.add(cyl(5.9, 5.9, 2, 10), { at: [0, y, 3], ...NEON, glow: 1.5 });
   return m.build();
@@ -358,8 +372,8 @@ function orb() { // spiked, so it reads as a threat against any sky
   }
   return m.build();
 }
-function puff() { return new Model().add(ball(1, 1), { ...NEON, glow: 0.8 }).build(); } // low-poly fireball
-function chunk() { return new Model().add(rockGeometry(3.4, 3, 0.7), { color: EPANEL, accent: 0.55, glow: 0.05 }).build(); }
+function puff() { return new Model().add(ball(1, 2), { ...NEON, glow: 0.8 }).build(); } // low-poly fireball
+function chunk() { return new Model().add(rockGeometry(3.4, 3, 0.7, 1), { color: EPANEL, accent: 0.55, glow: 0.05 }).build(); }
 function rocket() {
   const m = new Model();
   m.add(cyl(2.4, 2.4, 11), { color: HULL });
@@ -398,7 +412,7 @@ const TRUNK = '#4a3328';
 function pine() {
   const m = new Model();
   m.add(cyl(1.6, 2.4, 14, 5), { at: [0, 3, 0], color: TRUNK });
-  for (const [r, h, y] of [[12, 17, 15], [9.4, 15, 25], [6.4, 13, 34]]) m.add(cone(r, h, 6), { at: [0, y, 0], rot: [0, y, 0.04], accent: 1 });
+  for (const [r, h, y] of [[12, 17, 15], [9.4, 15, 25], [6.4, 13, 34]]) m.add(cone(r, h, 10), { at: [0, y, 0], rot: [0, y, 0.04], accent: 1 });
   return m.build();
 }
 function deadTree() {
@@ -425,7 +439,7 @@ function boulder() {
 function spire() { // tall eroded column
   const m = new Model();
   for (const [y, r, h, s] of [[0, 22, 46, 1], [36, 17, 42, 2], [70, 19, 26, 3], [90, 12, 22, 4]]) {
-    m.add(cyl(r * 0.84, r, h, 7), { at: [Math.sin(s * 9) * 3, y, Math.cos(s * 7) * 3], rot: [0, s, Math.sin(s * 5) * 0.06], accent: 1 });
+    m.add(cyl(r * 0.84, r, h, 11), { at: [Math.sin(s * 9) * 3, y, Math.cos(s * 7) * 3], rot: [0, s, Math.sin(s * 5) * 0.06], accent: 1 });
   }
   return m.build();
 }
@@ -465,7 +479,7 @@ function slab() { // blocks the +x half of the tunnel, the warning edge faces th
   for (let i = 0; i <= 10; i++) { const a = -Math.PI / 2 + i / 10 * Math.PI; pts.push([16 + Math.cos(a) * 262, Math.sin(a) * 238]); }
   for (let i = 9; i >= 1; i--) pts.push([16 + (i % 2 ? 0 : 9), -238 + i * 47.6]);
   m.add(plate(pts, 46, 9), { accent: 1 });
-  for (let i = 0; i < 9; i++) m.add(rockGeometry(26, i * 3 + 2, 0.8), { at: [70 + (i % 3) * 52, -170 + i * 43, 22], accent: 1 });
+  for (let i = 0; i < 9; i++) m.add(rockGeometry(26, i * 3 + 2, 0.8, 1), { at: [70 + (i % 3) * 52, -170 + i * 43, 22], accent: 1 });
   for (let i = 0; i < 8; i++) m.add(box(7, 34, 50), { at: [17, -182 + i * 52, 0], color: '#ff9a2e', glow: 0.9 });
   return m.build();
 }
@@ -481,7 +495,7 @@ function tower() {
 function cloud() {
   const m = new Model();
   for (const [x, y, z, r] of [[0, 0, 0, 60], [62, -8, 10, 44], [-66, -10, -8, 48], [22, 26, -14, 40], [-30, 20, 12, 38], [112, -18, 0, 26]]) {
-    m.add(ball(r, 1), { at: [x, y, z], scale: [1.25, 0.62, 1], accent: 1, glow: 0.12 });
+    m.add(ball(r, 2), { at: [x, y, z], scale: [1.25, 0.62, 1], accent: 1, glow: 0.12 });
   }
   return m.build();
 }

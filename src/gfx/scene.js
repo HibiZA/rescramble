@@ -83,7 +83,7 @@ export class GameScene {
     this.sky.frustumCulled = false;
     this.sky.renderOrder = 2;
     scene.add(this.sky);
-    this.planet = new THREE.Mesh(new THREE.IcosahedronGeometry(900, 4), new THREE.ShaderMaterial({
+    this.planet = new THREE.Mesh(new THREE.IcosahedronGeometry(900, 7), new THREE.ShaderMaterial({
       uniforms: { uColor: { value: palette.high }, uSky: { value: palette.skyTop }, uDir: { value: SUN } },
       vertexShader: 'varying vec3 vP; void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: `uniform vec3 uColor, uSky, uDir; varying vec3 vP;

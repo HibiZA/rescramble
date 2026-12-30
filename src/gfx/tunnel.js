@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { BEHIND_TUNNEL as BEHIND, TUNNEL_CENTER_Y } from './layout.js';
 
-const RINGS = 64, SEGMENTS = 15, CELL = 46, PERIOD = 10, RADIUS = 196;
+const RINGS = 88, SEGMENTS = 24, CELL = 33, PERIOD = 14, RADIUS = 194;
 
 const vertexShader = 'varying vec3 vPos; flat varying float vPick; attribute float aPick; void main() { vPos = position; vPick = aPick; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
 const fragmentShader = /* glsl */`
@@ -13,12 +13,13 @@ const fragmentShader = /* glsl */`
     vec3 n = normalize(cross(dFdx(vPos), dFdy(vPos)));
     vec3 inward = normalize(vec3(-vPos.xy, 0.0));
     if (dot(n, inward) < 0.0) n = -n;
-    vec3 base = mix(uLow, uMid, 0.25 + vPick * 0.6);
+    n = normalize(mix(n, inward, 0.45)); // soften the facets
+    vec3 base = mix(uLow, uMid, 0.35 + vPick * 0.35);
     vec3 L = uShip - vPos;
     float lamp = max(dot(n, normalize(L)), 0.0) / (1.0 + dot(L, L) * 0.000012);
     vec3 col = base * (0.2 + 0.18 * max(n.y, 0.0)) + base * lamp * vec3(1.0, 0.93, 0.8) * 1.25;
     // A few facets are glowing crystal
-    col = mix(col, uRiver * (0.75 + 0.25 * sin(uTime * 3.0 + vPick * 90.0)), step(0.93, vPick));
+    col = mix(col, uRiver * (0.75 + 0.25 * sin(uTime * 3.0 + vPick * 90.0)), step(0.955, vPick));
     float far = smoothstep(250.0, 2450.0, -vPos.z);
     gl_FragColor = vec4(mix(col, mix(uDark, uExit, uGlow), far), 1.0);
   }`;
@@ -28,8 +29,8 @@ export class Tunnel {
     const point = (r, s) => {
       const k = r % PERIOD, a = s / SEGMENTS * Math.PI * 2;
       const j = Math.sin(k * 12.9898 + (s % SEGMENTS) * 78.233) * 43758.5453, n = j - Math.floor(j);
-      const radius = RADIUS + (n - 0.35) * 62;
-      return [Math.cos(a) * radius, Math.sin(a) * radius, BEHIND - r * CELL + (n - 0.5) * 18];
+      const radius = RADIUS + (n - 0.4) * 34;
+      return [Math.cos(a) * radius, Math.sin(a) * radius, BEHIND - r * CELL + (n - 0.5) * 12];
     };
     const pos = [], pick = [];
     for (let r = 0; r < RINGS; r++) {

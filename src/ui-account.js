@@ -62,7 +62,8 @@ function screen({ title, words = '', fields = [], tick = null, go = null, run = 
 }
 
 // In a tab of its own, so nobody loses a run over it
-export const privacyLink = (label) => el('a', { href: 'privacy.html', target: '_blank', rel: 'noopener', textContent: label });
+export const pageLink = (href, label) => el('a', { href, target: '_blank', rel: 'noopener', textContent: label });
+export const privacyLink = (label) => pageLink('privacy.html', label);
 
 function showSignup() {
   screen({

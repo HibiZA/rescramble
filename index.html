@@ -3,17 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
-<title>Rescramble - 3D Space Shooter</title>
-<meta name="description" content="A 3D vertical space shooter in your browser. Inspired by Scramble (1981). Chain combos, manage fuel, stack upgrades, fight bosses.">
+<title>Rescramble: free 3D space shooter in your browser</title>
+<meta name="description" content="Play Rescramble free in your browser: a 3D space shooter inspired by Scramble (1981). Four landscapes, four bosses and a skill tree. No download, no account.">
+<link rel="canonical" href="https://rescramble.app/">
 <meta name="theme-color" content="#06061a">
-<meta property="og:title" content="Rescramble - 3D Space Shooter">
-<meta property="og:description" content="A 3D vertical space shooter in your browser. Inspired by Scramble (1981). Chain combos, manage fuel, stack upgrades, fight bosses.">
+<meta property="og:site_name" content="Rescramble">
 <meta property="og:type" content="website">
-<meta property="og:url" content="https://rescramble.app">
-<meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="Rescramble - 3D Space Shooter">
-<meta name="twitter:description" content="A 3D vertical space shooter in your browser. Inspired by Scramble (1981).">
-<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<meta property="og:title" content="Rescramble: free 3D space shooter in your browser">
+<meta property="og:description" content="Fly the canyon, watch your fuel, beat four bosses. Free, on computer and phone, nothing to install.">
+<meta property="og:url" content="https://rescramble.app/">
+<meta property="og:image" content="https://rescramble.app/pictures/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A white and green ship flying up a red canyon towards enemy craft">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": ["VideoGame", "WebApplication"], "name": "Rescramble", "url": "https://rescramble.app/", "description": "A free 3D space shooter roguelite for the browser, inspired by the 1981 arcade classic Scramble.", "image": "https://rescramble.app/pictures/share.jpg", "screenshot": ["https://rescramble.app/pictures/dust-canyon.jpg", "https://rescramble.app/pictures/frost-rift.jpg", "https://rescramble.app/pictures/ember-gorge.jpg", "https://rescramble.app/pictures/crystal-hollow.jpg"], "genre": ["Shooter", "Roguelite", "Arcade"], "gamePlatform": ["Web browser", "Desktop", "Mobile"], "applicationCategory": "GameApplication", "operatingSystem": "Any", "browserRequirements": "Requires WebGL", "playMode": ["SinglePlayer", "CoOp"], "inLanguage": "en", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "sameAs": "https://github.com/HibiZA/rescramble"}</script>
+<link rel="icon" type="image/svg+xml" href="favicon.svg?v=2">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="mobile-web-app-capable" content="yes">
@@ -26,6 +31,10 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000}
 canvas{position:fixed;inset:0;display:block;width:100%;height:100%;touch-action:none;outline:none;-webkit-tap-highlight-color:transparent}
 #nogl{position:fixed;inset:0;display:grid;place-content:center;padding:24px;text-align:center;font:20px Oxanium,sans-serif;color:#dfe8ff;background:#050b1a}
 #nogl[hidden]{display:none}
+#nogl a{color:#6fe9d8}
+#nogl p{margin:6px}
+/* For screen readers and search engines, which cannot see what is drawn on the canvas */
+.about{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #loading{position:fixed;inset:0;display:grid;place-content:center;font:600 20px Oxanium,sans-serif;letter-spacing:.08em;color:#e9a57c;background:#14100f}
 @font-face{font-family:'Oxanium';font-style:normal;font-weight:200 800;font-display:swap;src:url(fonts/oxanium.woff2) format('woff2')}
 </style>
@@ -34,7 +43,12 @@ canvas{position:fixed;inset:0;display:block;width:100%;height:100%;touch-action:
 <canvas id="gl" aria-hidden="true"></canvas>
 <canvas id="c" aria-label="Rescramble game"></canvas>
 <p id="loading">LOADING</p>
-<p id="nogl" hidden>Rescramble needs WebGL. Turn on hardware acceleration in your browser settings, then reload.</p>
+<div id="nogl" data-nosnippet hidden><p>Rescramble needs WebGL. Turn on hardware acceleration in your browser settings, then reload.</p><p><a href="how-to-play.html">How to play</a></p></div>
+<main class="about">
+<h1>Rescramble</h1>
+<p>A free 3D space shooter for the browser, inspired by the 1981 arcade classic Scramble. Fly four canyons, manage your fuel, beat four bosses, and spend the salvage you bring home on new skills. Works with keyboard, mouse or touch, alone or with two players on one keyboard.</p>
+<p><a href="how-to-play.html" tabindex="-1">How to play: controls, ships and bosses</a></p>
+</main>
 <script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/addons/":"./node_modules/three/examples/jsm/"}}</script>
 <script type="module" src="src/main.js"></script>
 </body>

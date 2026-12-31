@@ -15,9 +15,9 @@ COPY nginx.conf /etc/nginx/conf.d/rescramble.conf
 
 # Page, bundle and version.json, then what goes with them
 COPY --from=build /app/dist/ /usr/share/nginx/html/
-COPY privacy.html manifest.json /usr/share/nginx/html/
+COPY privacy.html how-to-play.html 404.html manifest.json robots.txt sitemap.xml favicon.svg favicon.ico /usr/share/nginx/html/
 COPY icons/ /usr/share/nginx/html/icons/
-COPY favicon.svg /usr/share/nginx/html/favicon.svg
+COPY pictures/ /usr/share/nginx/html/pictures/
 COPY fonts/ /usr/share/nginx/html/fonts/
 
 # Pre-create temp directories

@@ -246,6 +246,7 @@ export const BOSS_KINDS = {
 
 // ── Landscape dangers ── see dangers.js. every: frames between them, count + perLandscape: how many at once
 export const DANGER = {
+  firstLandscapeFrom: 6, laterFrom: 2,      // level of a landscape at which its own danger begins
   storm: { every: 1100, length: 600, push: 1.5, aimBlur: 2.2, count: 1, perLandscape: 0 },
   icicle: { every: 330, count: 2, perLandscape: 0.7, warn: 52, speed: 15, radius: 22 },
   geyser: { every: 300, count: 2, perLandscape: 0.6, radius: 34, topMin: 120, topMax: 230, damage: 5 },
@@ -285,21 +286,35 @@ export const SPAWNING = {
   // Spawn count scaling: more enemies per wave at higher levels
   waveCountBase: 1,           // base extra enemies per spawn
   waveCountPerLevel: 0.2,     // extra enemies per difficulty level (fractional, floored)
-  // Difficulty thresholds for enemy types
+  // Difficulty thresholds for enemy types. One new thing at a time in the first landscape:
+  // disks, formations, the swarm, sandstorms (see DANGER), darts from the side and chasers, saws and shields, gunships and mines
   mediumUnlocksAt: 3,
-  bigUnlocksAt: 6,
-  smallWaveUnlocksAt: 2,
-  kamikazeUnlocksAt: 3,
-  shieldedUnlocksAt: 4,
-  mineUnlocksAt: 5,
-  spawnerUnlocksAt: 8,
+  smallWaveUnlocksAt: 4,
+  sideEntryUnlocksAt: 7,
+  kamikazeUnlocksAt: 7,
+  shieldedUnlocksAt: 8,
+  bigUnlocksAt: 9,
+  mineUnlocksAt: 9,
+  spawnerUnlocksAt: 11,
   // Boss
   bossEvery: 10,
   // Hazards
-  hazardStartsAt: 3,
+  hazardStartsAt: 8,
   hazardBaseRate: 600,
   hazardRateReduction: 30,
   hazardMinRate: 120,         // more frequent hazards at high levels
+};
+
+// ── Crowding ── how much may come at you at once, so there is always time to see it.
+// Each landscape goes from its first to its second number as its levels go by. Past the list there is no limit.
+export const CROWD = {
+  enemies: [[2, 7], [7, 14], [13, 24]],  // in front of you at the same time
+  aiming: [[1, 2], [2, 4], [4, 7]],      // winding up a shot at the same time
+  swarm: 1.6,                            // a swarm may bring this much more
+  perThreat: 0.15,                       // and each threat level this much
+  // Fewer kills would mean less fuel and fewer weapons, so in the first landscapes each is worth more
+  firstBurn: 0.8,
+  drops: [2.2, 1.4],
 };
 
 // ── Powerup ──

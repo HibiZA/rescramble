@@ -1,6 +1,6 @@
 import { createEnemy, createPowerUp, createBoss, createHazard, SHIPS } from './entities.js';
 import { WORLD_W, WORLD_ALT } from './constants.js';
-import { SPAWNING, PACING, SHORTCUT, RUN, CURSE, BOSS_BY_LANDSCAPE } from './gameconfig.js';
+import { SPAWNING, PACING, SHORTCUT, RUN, CURSE, CROWD, BOSS_BY_LANDSCAPE } from './gameconfig.js';
 import { LANDSCAPES, CONDITIONS, createRoute, routeValue, routeName } from './routes.js';
 import { applySkill, outfit } from './skills.js';
 import { calm } from './dangers.js';
@@ -32,6 +32,15 @@ export function scaleEnemy(world, e) {
 // How many extra enemies to add per spawn based on difficulty
 function bonusCount(difficulty) {
   return Math.floor(SPAWNING.waveCountBase + difficulty * SPAWNING.waveCountPerLevel);
+}
+
+// How many of something may be around right now: enemies, or enemies about to shoot
+export function crowdLimit(world, what) {
+  const range = CROWD[what][world.sector];
+  if (!range) return Infinity;
+  const level = world.difficulty - world.sector * SPAWNING.bossEvery, k = Math.max(0, Math.min(1, (level - 1) / (SPAWNING.bossEvery - 2)));
+  const most = range[0] + (range[1] - range[0]) * k;
+  return Math.round(most * (world.phase === 'surge' ? CROWD.swarm : 1) * (1 + world.threat * CROWD.perThreat));
 }
 
 // Find an X position that doesn't overlap existing enemies or recently placed ones
@@ -73,6 +82,7 @@ export function createWorld({ skills = {}, pure = true, threat = 0, route = crea
     secondWind: false,
     met: [],              // hangar visitors so far, see visitors.js
     blackout: 0,          // frames in which enemies cannot shoot
+    aiming: 0, aimLimit: Infinity, // enemies winding up a shot, see CROWD
     picksLeft: 1,         // cards to take from the current offer
     picksOwed: 0,         // and from another one after it
     bonusOffer: false,    // the offer came from a skill, not from a peak
@@ -259,8 +269,8 @@ export function spawnEnemies(world) {
   if (world.salvageStreakTimer > 0 && --world.salvageStreakTimer === 0) world.salvageStreak = 0;
   world.salvageStock = Math.min(RUN.salvageStock, world.salvageStock + 1 / RUN.salvageEvery);
 
-  // Hazard spawning: starts at difficulty 3, gets more frequent
-  if (world.difficulty >= SPAWNING.hazardStartsAt) {
+  // Hazard spawning: starts at a level set in the config, gets more frequent
+  if (world.difficulty >= SPAWNING.hazardStartsAt && !world.encounter && !(world.sector === 0 && world.weather.timer > 0)) {
     world.hazardTimer--;
     if (world.hazardTimer <= 0) {
       const rate = Math.max(SPAWNING.hazardMinRate, SPAWNING.hazardBaseRate - world.difficulty * SPAWNING.hazardRateReduction);
@@ -321,6 +331,9 @@ export function spawnEnemies(world) {
 
   world.spawnTimer--;
   if (world.spawnTimer > 0) return;
+  const before = world.enemies.length, around = world.enemies.reduce((n, e) => n + (e.passed || e.isFuelRock ? 0 : 1), 0);
+  const room = crowdLimit(world, 'enemies') - around;
+  if (room <= 0) { world.spawnTimer = 15; return; } // enough to look at
   world.spawnTimer = spawnRate + Math.random() * 20 * rateMult;
 
   // Decide what to spawn based on difficulty
@@ -345,13 +358,15 @@ export function spawnEnemies(world) {
     spawnMedium(world);
   } else if (roll < 0.68 && d >= SPAWNING.smallWaveUnlocksAt) {
     spawnSmallWave(world);
-  } else if (roll < 0.78 && d >= 3) {
+  } else if (roll < 0.78 && d >= SPAWNING.sideEntryUnlocksAt) {
     // Side entry enemies
     spawnSideEntry(world);
   } else {
     spawnSmalls(world);
   }
 
+  // A group that would not fit comes smaller
+  if (world.enemies.length - before > room) world.enemies.length = before + room;
   world.waveNum++;
 }
 

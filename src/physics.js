@@ -1,6 +1,6 @@
 import { WORLD_W, WORLD_ALT, PLAYER_Y, BACK_Y, C } from './constants.js';
 import {
-  PLAYER, ENEMY_BULLET, FUEL, CURSE, BOSS, ENEMIES, DAMAGE,
+  PLAYER, ENEMY_BULLET, FUEL, CURSE, CROWD, BOSS, ENEMIES, DAMAGE,
   GRAZE, ROLL, SHORTCUT, ABILITY, OVERDRIVE, TELEGRAPH, PACING, SKILL, DANGER, ENCOUNTER,
 } from './gameconfig.js';
 import { createBullet, createPowerUp, createEnemy, SHIPS } from './entities.js';
@@ -12,7 +12,7 @@ import {
   sfxBossExplosion, resetBossDeathPitch, sfxGraze, sfxDenied, sfxOverdrive, sfxOverdriveBeep,
   sfxRoll, sfxPerfect, sfxSalvage, sfxReserve, sfxCharge, sfxArmorHit, sfxEnemyShoot, sfxFlyby, sfxLock, setMusicIntensity,
 } from './audio.js';
-import { scaleEnemy, enterRest } from './level.js';
+import { scaleEnemy, crowdLimit } from './level.js';
 import {
   isInvulnerable, centerX, centerY, centerOf, distance, heard, comboMult, holdCombo, breakCombo, addScore, nearestPlayer,
   damageEnemy, damageBoss, killEnemy, explode, zap, hurtPlayer, destroyPlayer,
@@ -303,7 +303,7 @@ function burnFuel(p, world) {
   } else if (p.overdrive <= 0) {
     const burnExtra = Math.max(0, world.difficulty - FUEL.burnRateScaleStart) * FUEL.burnRateScale;
     const rest = world.phase === 'rest' ? PACING.restFuelMult : 1;
-    p.fuel -= (FUEL.burnRate + burnExtra) * (p.fuelBurnMult || 1.0) * rest * routeValue(world, 'burn') * (world.mods.redline ? CURSE.redlineBurn : 1);
+    p.fuel -= (FUEL.burnRate + burnExtra) * (p.fuelBurnMult || 1.0) * rest * routeValue(world, 'burn') * (world.sector ? 1 : CROWD.firstBurn) * (world.mods.redline ? CURSE.redlineBurn : 1);
   }
   if (p.fuel <= 0) {
     p.fuel = 0;
@@ -379,6 +379,8 @@ export function updateEnemies(world, players) {
   if (world.bombEffect && --world.bombEffect.timer <= 0) world.bombEffect = null;
   const isFrozen = world.bombEffect && world.bombEffect.type === 'void';
   if (world.blackout > 0) world.blackout--;
+  world.aimLimit = crowdLimit(world, 'aiming');
+  world.aiming = world.enemies.reduce((n, e) => n + (e.alive && e.charge > 0 && !e.isStationary ? 1 : 0), 0);
   const hunter = players.find(p => p.alive && p.overdrive > 0);
 
   for (const e of [...world.enemies]) {
@@ -519,8 +521,11 @@ function updateMine(world, players, e, slow) {
 function enemyFire(world, players, e) {
   if (world.blackout > 0) return;
   if (e.y > PLAYER_Y - ENEMY_BULLET.minRange) { e.charge = 0; return; }
+  // Only so many may take aim at once. The others wait their turn, just short of it
+  if (e.charge === 0 && e.fireCooldown - 1 < TELEGRAPH.enemyCharge && world.aiming >= world.aimLimit) return;
   e.fireCooldown--;
   // Wind-up: the muzzle glows brighter until the shot leaves
+  if (e.charge === 0 && e.fireCooldown < TELEGRAPH.enemyCharge) world.aiming++;
   e.charge = e.fireCooldown < TELEGRAPH.enemyCharge ? 1 - e.fireCooldown / TELEGRAPH.enemyCharge : 0;
   if (e.fireCooldown > 0) return;
   const cfg = ENEMIES[e.enemyType];

@@ -53,10 +53,10 @@ function schedule(world, players) {
   if (world.phase !== 'build' && world.phase !== 'surge') return;
   const type = LOCAL[world.route.landscape], cfg = DANGER[type];
   const level = world.difficulty - world.sector * SPAWNING.bossEvery;
-  if (level < (world.sector ? 2 : 3) || level >= SPAWNING.bossEvery) return;
+  if (level < (world.sector ? DANGER.laterFrom : DANGER.firstLandscapeFrom) || level >= SPAWNING.bossEvery || world.encounter) return; // one thing at a time
   if (--world.dangerTimer > 0) return;
   world.dangerTimer = cfg.every * rand(0.75, 1.25) / routeValue(world, 'dangers');
-  const n = Math.round(cfg.count + world.sector * cfg.perLandscape), target = nearestPlayer(players, WORLD_W / 2);
+  const n = Math.round(cfg.count + Math.max(0, world.sector - 1) * cfg.perLandscape), target = nearestPlayer(players, WORLD_W / 2);
   if (type === 'storm') {
     if (world.weather.timer <= 0) world.weather = { strength: 0, wind: 0, timer: cfg.length, length: cfg.length, dir: Math.random() < 0.5 ? -1 : 1 };
     return;

@@ -69,7 +69,7 @@ export class GameScene {
     this.menuTime = 0;
     this.lights = [];
     this.props = new Map(); // scenery by slot along the canyon
-    this.dust = Array.from({ length: 70 }, () => ({ x: (Math.random() - 0.5) * 900, y: Math.random() * 420 - 40, z: -Math.random() * 1500 }));
+    this.dust = Array.from({ length: 44 }, () => ({ x: (Math.random() - 0.5) * 900, y: Math.random() * 420 - 40, z: -Math.random() * 1500 }));
     this.look = new WeakMap(); // smoothed banking per entity
     this.hangar = null; // built piece by piece while the menu shows
     this.glare = 0;     // daylight left over from a launch

@@ -2,7 +2,7 @@
 // DROPS - adaptive weapon, fuel and overdrive drops
 // ═══════════════════════════════════════════════════════
 
-import { PLAYER, POWERUPS, FUEL, OVERDRIVE, RUN, SKILL } from './gameconfig.js';
+import { PLAYER, POWERUPS, FUEL, OVERDRIVE, RUN, SKILL, CROWD } from './gameconfig.js';
 import { routeValue } from './routes.js';
 import { createPowerUp } from './entities.js';
 
@@ -74,7 +74,7 @@ function checkPowerupDrop(world, enemy, scorer) {
   // Factor 5: Jitter
   const jitter = 1 + (Math.random() - 0.5) * 0.5;
 
-  let chance = (poverty + diffBonus + droughtBoost) * valueMult * jitter * routeValue(world, 'drops') * (world.skills.quartermaster ? SKILL.quartermaster : 1);
+  let chance = (poverty + diffBonus + droughtBoost) * valueMult * jitter * (CROWD.drops[world.sector] || 1) * routeValue(world, 'drops') * (world.skills.quartermaster ? SKILL.quartermaster : 1);
 
   // Clamp
   chance = Math.max(0.005, Math.min(0.25, chance));

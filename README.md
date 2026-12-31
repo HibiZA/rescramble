@@ -122,6 +122,12 @@ Three containers:
 
 The backend stores its data in a persistent Docker volume (`scores_data`), in two files: `scores.db` for the leaderboard and `accounts.db` for accounts and saves. **Back up `accounts.db`, and never commit it**: it holds password hashes. Nginx proxies `/api/` to the backend container. Set `ALLOWED_ORIGINS` on the backend to the address the game is served from, or signing in is refused.
 
+### Backups
+
+`ops/backup.sh` copies both files to `/mnt/extra/backups/rescramble`, checks the copies and deletes those older than 30 days. It runs daily from cron. `ops/backup.sh --check` says whether the newest one is recent and readable, `ops/restore.sh <folder>` puts one back.
+
+`privacy.html` tells players what is stored and for how long. If you change what is stored, logged or backed up, change it too.
+
 ### Accounts and Saves
 
 - An email address and a password. The server cannot send mail, so addresses are not verified and a recovery code, shown once, is the way back in without the password

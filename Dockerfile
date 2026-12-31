@@ -14,6 +14,7 @@ COPY nginx.conf /etc/nginx/conf.d/rescramble.conf
 
 # Copy production HTML + bundled JS + favicon + font
 COPY index.prod.html /usr/share/nginx/html/index.html
+COPY privacy.html /usr/share/nginx/html/privacy.html
 COPY --from=build /app/dist/game.js /usr/share/nginx/html/game.js
 COPY favicon.svg /usr/share/nginx/html/favicon.svg
 COPY fonts/ /usr/share/nginx/html/fonts/

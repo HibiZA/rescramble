@@ -22,7 +22,7 @@ const close = closeWindow;
 
 // One screen: a heading, a few words, fields, a main button and smaller ones
 // sticky: only its own buttons close it, not Escape
-function screen({ title, words = '', fields = [], tick = null, go = null, run = null, others = [], extra = [], sticky = false }) {
+function screen({ title, words = '', fields = [], tick = null, go = null, run = null, others = [], extra = [], end = [], sticky = false }) {
   const inputs = {}, bad = el('p', { className: 'bad' });
   bad.setAttribute('role', 'alert');
   const form = el('form', {}, el('h2', { textContent: title }), el('p', { textContent: words }), ...extra);
@@ -55,10 +55,14 @@ function screen({ title, words = '', fields = [], tick = null, go = null, run = 
   const rows = el('div', { className: 'row' });
   for (const [label, act, danger] of others) rows.append(el('button', { type: 'button', textContent: label, className: danger ? 'danger' : '', onclick: act }));
   if (others.length) form.append(rows);
+  form.append(...end);
   win.locked = sticky;
   win.box.replaceChildren(form);
   return { bad, form };
 }
+
+// In a tab of its own, so nobody loses a run over it
+export const privacyLink = (label) => el('a', { href: 'privacy.html', target: '_blank', rel: 'noopener', textContent: label });
 
 function showSignup() {
   screen({
@@ -66,6 +70,7 @@ function showSignup() {
     words: 'You can play everything without an account. With one, your progress is safe if this browser forgets it, and you can carry on from any device.',
     run: async (v) => { const r = await signUp(v.email.trim(), v.newPassword); if (r.code) showCode(r.code, 'Account created', r); return r; },
     others: [['I have an account', showLogin], ['Not now', close]],
+    end: [el('p', { className: 'fine' }, 'Your email address is only used to sign in. ', privacyLink('What we store'))],
   });
 }
 const BRING = 'Add the progress on this device to the account';

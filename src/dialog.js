@@ -20,6 +20,7 @@ const STYLE = `
 .win .bad{color:#ff8b95;min-height:0;margin:0 0 10px}.win .bad:empty{display:none}
 .win .code{font:700 21px ui-monospace,Menlo,Consolas,monospace;color:#ffe14d;text-align:center;border:1px dashed #8d7f35;padding:14px 4px;margin:0 0 12px;user-select:all;-webkit-user-select:all}
 .win .who{color:#fff;overflow-wrap:anywhere}
+.win .fine{font-size:14px;margin:12px 0 0}.win a{color:#6fe9d8}.win a:focus-visible{outline:2px solid #19f0d0;outline-offset:2px}
 .win .danger{color:#ff8b95;border-color:#74384a}
 .win.wide{width:min(780px,calc(100vw - 24px))}
 .set{display:grid;gap:2px 34px}

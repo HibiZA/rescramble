@@ -4,7 +4,7 @@
 
 import { settings, change, resetSettings } from './settings.js';
 import { win, el, openWindow, closeWindow } from './dialog.js';
-import { openAccount } from './ui-account.js';
+import { openAccount, privacyLink } from './ui-account.js';
 import { account } from './storage.js';
 import { touch } from './input.js';
 import { sfxMenuSelect, startMusic, stopMusic, setMusicIntensity } from './audio.js';
@@ -81,6 +81,7 @@ export function openSettings({ quiet = false } = {}) {
       el('div', { className: 'row' },
         el('button', { type: 'button', textContent: account() ? 'Online save' : 'Save progress online', onclick: () => openAccount() }),
         el('button', { type: 'button', textContent: 'Defaults', onclick: () => { resetSettings(); draw(); sfxMenuSelect(); } })),
+      el('p', { className: 'fine' }, privacyLink('Privacy: what the game stores')),
       el('div', { className: 'foot' }, el('button', { type: 'button', className: 'go', textContent: 'Done', onclick: closeWindow })));
   };
   openWindow(draw, { wide: true, closed: hush });

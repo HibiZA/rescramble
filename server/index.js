@@ -123,7 +123,7 @@ app.post('/api/token', checkOrigin, (req, res) => {
   tokenRequestLog.set(ip, now);
 
   const token = generateToken();
-  activeTokens.set(token, { ip, createdAt: now });
+  activeTokens.set(token, { createdAt: now });
 
   res.json({ token });
 });

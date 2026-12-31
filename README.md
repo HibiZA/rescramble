@@ -108,7 +108,7 @@ Opens a local dev server. The game runs in the browser. Add `?fps` to the URL to
 npm run build
 ```
 
-Bundles and minifies `src/main.js` into `dist/game.js` via esbuild.
+`build.mjs` bundles and minifies `src/main.js` with esbuild into `dist/game-<id>.js`. The id comes from the contents, so there is no version to bump by hand and no cache can serve an old bundle for a new page. `dist/version.json` holds the same id: a game that is still open compares it with its own and reloads on the menu when a newer build is out.
 
 ## Docker
 

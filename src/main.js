@@ -25,6 +25,7 @@ import { openAccount } from './ui-account.js';
 import { openSettings } from './ui-settings.js';
 import { windowOpen } from './dialog.js';
 import { settings, change, onSetting } from './settings.js';
+import { checkVersion, updateReady, loadUpdate } from './version.js';
 
 const TICK = 1000 / 60;     // fixed 60hz physics
 const LAUNCH_TIME = 0.9;    // seconds from the pad to the open sky
@@ -76,7 +77,7 @@ let menuNote = { text: '', at: -99 }; // said once on the menu
 const tell = (text) => { menuNote = { text, at: time }; };
 
 function setState(next) {
-  if (next === 'menu') saved = loadRun(); // it may have changed since the menu was last open
+  if (next === 'menu') { saved = loadRun(); checkVersion(); } // either may have changed since the menu was last open
   state = next; stateAge = 0;
 }
 const modeName = (isPure) => isPure ? 'pure' : 'skills';
@@ -642,6 +643,8 @@ function frame() {
 
   handleInput();
   endInputFrame();
+  // A newer build is out. Only on the menu: nothing is in the air, and no score or message gets lost
+  if (state === 'menu' && updateReady() && !windowOpen() && boardStatus !== 'loading' && time - menuNote.at > 8) loadUpdate();
   if (state !== 'playing') clearQueued();
 
   // Fixed timestep: physics runs at 60hz regardless of display refresh rate
@@ -699,12 +702,14 @@ export const inspect = {
 };
 
 async function boot() {
+  checkVersion();
   // Canvas text does not wait for fonts by itself
   await Promise.race([
     Promise.all([document.fonts.load('600 16px Oxanium'), document.fonts.load('700 16px Oxanium')]).catch(() => {}),
     new Promise(r => setTimeout(r, 2500)),
   ]);
   await new Promise(r => requestAnimationFrame(() => setTimeout(r))); // let the loading text appear first
+  if (updateReady() && loadUpdate()) return; // an old page: do not even start
   try {
     scene = new GameScene(document.getElementById('gl'));
   } catch (err) {

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "build": "esbuild src/main.js --bundle --minify --outfile=dist/game.js --format=esm",
+    "build": "node build.mjs",
     "dev": "npx serve ."
   },
   "devDependencies": {

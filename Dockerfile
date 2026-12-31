@@ -3,8 +3,9 @@ FROM node:20-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
+COPY build.mjs index.prod.html ./
 COPY src/ ./src/
-RUN npx esbuild src/main.js --bundle --minify --outfile=dist/game.js --format=esm
+RUN npm run build
 
 # Stage 2: Serve
 FROM nginx:alpine
@@ -12,11 +13,10 @@ FROM nginx:alpine
 RUN rm /etc/nginx/conf.d/default.conf
 COPY nginx.conf /etc/nginx/conf.d/rescramble.conf
 
-# Copy production HTML + bundled JS + favicon + font
-COPY index.prod.html /usr/share/nginx/html/index.html
+# Page, bundle and version.json, then what goes with them
+COPY --from=build /app/dist/ /usr/share/nginx/html/
 COPY privacy.html manifest.json /usr/share/nginx/html/
 COPY icons/ /usr/share/nginx/html/icons/
-COPY --from=build /app/dist/game.js /usr/share/nginx/html/game.js
 COPY favicon.svg /usr/share/nginx/html/favicon.svg
 COPY fonts/ /usr/share/nginx/html/fonts/
 

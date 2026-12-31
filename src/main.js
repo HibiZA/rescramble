@@ -110,7 +110,11 @@ function bankSalvage() {
   world.banked = world.salvage;
 }
 window.addEventListener('pagehide', bankSalvage);
-document.addEventListener('visibilitychange', () => { if (document.hidden) bankSalvage(); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  bankSalvage();
+  if (state === 'playing' && deathTimer < 0) setState('paused'); // a call, another app, another tab
+});
 
 function spend(amount) {
   world.spent += amount;

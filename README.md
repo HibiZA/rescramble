@@ -13,7 +13,7 @@ Rendered with [three.js](https://threejs.org). Every ship, boss, tree and canyon
 | **Ability** | Right click or `B` | `B` button |
 | **Barrel roll** | `Shift`, `Q` / `E` or middle click | `ROLL` button |
 | **Cockpit view** | `V` | |
-| **Pause / Help / Mute** | `Esc` / `H` / `M` | |
+| **Pause / Help / Mute** | `Esc` / `H` / `M` | Pause button, top right |
 | **Hangar** | Arrows or click a route, `Enter` launch, `T` skills, `F` repair, `X` end the run | Tap |
 | **Retry** | `R` after you die, or while paused | Retry button |
 | **Co-op** | `2` from the menu (`WASD`+`Space`, arrows+`Enter`, right `Shift` to roll) | |

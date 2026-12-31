@@ -115,8 +115,10 @@ export function renderHud(world, players, coopMode, time, startTimer, view) {
   drawSector(world, time, b.top);
   if (world.encounter) drawEncounter(world.encounter, b.top, time);
   drawTrouble(world, p, b, time);
-  drawCombo(world, right, top - 8, wide, time);
-  drawUpgrades(world, right, top + (wide ? 100 : 82), wide);
+  // On an upright phone the pause button has the corner, so these start below it
+  const pause = touch.used ? pauseRect() : null, below = pause && right > pause.x - 6 ? pause.h : 0;
+  drawCombo(world, right, top - 8 + below, wide, time);
+  drawUpgrades(world, right, top + (wide ? 100 : 82) + below, wide);
   drawInstruments(p, world, time, b, coopMode ? players[1] : null);
   if (world.boss && world.boss.alive && world.boss.entered) drawBossBar(world.boss, time, b.top);
   if (touch.used) drawTouchControls(b, p, world);
@@ -339,9 +341,9 @@ function drawTouchControls(b, p, world) {
     ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.stroke(); ctx.globalAlpha = 1;
     if (label) text(label, x, y, 18, color, { align: 'center', alpha: a + 0.2 });
   };
-  const pr = pauseRect();
-  panel(pr.x, pr.y, pr.w, pr.h, { fill: 'rgba(10,16,36,0.35)', stroke: 'rgba(223,232,255,0.35)', cut: 7 });
-  for (const dx of [-6, 6]) rect(pr.x + pr.w / 2 + dx - 2.5, pr.y + 13, 5, 18, INK, 0.7);
+  const pr = pauseRect(), bar = pr.w * 0.13;
+  panel(pr.x, pr.y, pr.w, pr.h, { fill: 'rgba(10,16,36,0.72)', stroke: 'rgba(223,232,255,0.8)', line: 1.5, cut: 8 });
+  for (const side of [-1, 1]) rect(pr.x + pr.w / 2 + side * bar * 1.15 - bar / 2, pr.y + pr.h * 0.28, bar, pr.h * 0.44, '#ffffff');
   if (touch.origin) {
     const o = screenToGame(touch.origin.x, touch.origin.y);
     circle(o.x, o.y, 46, INK, '', 0.3);
@@ -495,10 +497,10 @@ function scoreRow(s, i, y, size, color, alpha) {
   text(fmt(s.score), x + 132 * k, y, size, color, { alpha, align: 'right' });
 }
 
-// Small button on the left edge, only on touch screens
+// Top right corner, only on touch screens. Sized in real pixels, so it fits a thumb on any phone.
 export function pauseRect() {
-  const b = viewBounds();
-  return { x: b.left + 8, y: b.top + (b.bottom - b.top) * 0.27, w: 44, h: 44 };
+  const b = viewBounds(), px = (b.right - b.left) / window.innerWidth, size = 48 * px;
+  return { x: b.right - size - 8 * px, y: b.top + 8 * px, w: size, h: size };
 }
 export const pausedRects = {
   resume: { x: 110, y: 270, w: 260, h: 50 },
@@ -647,7 +649,7 @@ export function renderHelp(page, muted) {
   let y = 44;
   if (page === 0) {
     head('CONTROLS', y); y += 34;
-    for (const [a, b] of [['Fly', 'Mouse, WASD or arrows'], ['Fire', 'Left click or Space'], ['Ability', 'Right click or B'], ['Barrel roll', 'Shift, Q or E'], ['Cockpit view', 'V'], ['Pause', 'Esc'], ['Retry', 'R after you die'], ['Mute', 'M']]) { row(a, b, y); y += 24; }
+    for (const [a, b] of [['Fly', 'Mouse, WASD or arrows'], ['Fire', 'Left click or Space'], ['Ability', 'Right click or B'], ['Barrel roll', 'Shift, Q or E'], ['Cockpit view', 'V'], ['Pause', touch.used ? 'Button, top right' : 'Esc'], ['Retry', 'R after you die'], ['Mute', 'M']]) { row(a, b, y); y += 24; }
     y += 18; head('FUEL IS EVERYTHING', y, GOLD); y += 34;
     for (const s of ['At zero you lose a life and switch to a reserve.', 'Kills and fuel cells refill it.', 'Abilities use a stored charge first.', 'With no charge, they burn 25% of your fuel.', 'Let a shot graze past you to gain fuel.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
     y += 18; head('HAZARDS', y, '#ff8a1f'); y += 32;

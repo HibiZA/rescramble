@@ -117,6 +117,7 @@ export class Stage {
     this.fastTime = 0;
     this.raiseWait = 4; // seconds of smooth running before trying sharper again
     this.zoom = 1;
+    this.shift = 0;           // moves the picture sideways, in half screens, so menus do not cover it
     this.onResize = null;
     this.resize();
     window.addEventListener('resize', () => this.resize());
@@ -169,6 +170,10 @@ export class Stage {
     const half = Math.tan(rad(this.baseFov / 2)) * this.zoom;
     camera.fov = THREE.MathUtils.radToDeg(Math.atan(half)) * 2;
     camera.updateProjectionMatrix();
+    if (this.shift) {
+      camera.projectionMatrix.elements[8] -= this.shift;
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    }
     // Overlay: 1 unit = 1 HUD unit, origin at the center of the 480x640 box
     const b = viewBounds();
     this.overlay.scale.setScalar(NEAR_SCALE);

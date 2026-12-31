@@ -504,7 +504,7 @@ function handleInput() {
       if (pressed('KeyH') || ui.hit(taps, ui.menuRects.help)) { openHelp(); break; }
       if (saved) {
         if (pressed('Enter') || ui.hit(taps, ui.menuRects.start)) { sfxMenuSelect(); continueRun(); }
-        else if (pressed('KeyN') || ui.hit(taps, ui.scrapRunRect)) scrapSaved();
+        else if (pressed('KeyN') || ui.hit(taps, ui.menuRects.scrap)) scrapSaved();
         break;
       }
       const harder = pressed('KeyW', 'ArrowUp'), easier = pressed('KeyS', 'ArrowDown'), top = maxThreat(progress);
@@ -588,7 +588,7 @@ function handleInput() {
         if (pressed(`Digit${i + 1}`, `Numpad${i + 1}`) || ui.hit(taps, ui.cardRect(i, n))) pick = i;
       }
       if (pick >= 0) takeOffer(pick);
-      else if (world.rerolls > 0 && (pressed('KeyR') || ui.hit(taps, ui.rerollRect))) swapOffer();
+      else if (world.rerolls > 0 && (pressed('KeyR') || ui.hit(taps, ui.rerollRect()))) swapOffer();
       break;
     }
     case 'paused':
@@ -618,7 +618,7 @@ function handleInput() {
     case 'scores':
       if (left || right || ui.hit(taps, ui.boardRects.other)) { sfxMenuSelect(); showBoard(boardMode === 'pure' ? 'skills' : 'pure'); }
       if (pressed('KeyR') || ui.hit(taps, ui.overRects.retry)) startGame(coopMode);
-      else if (pressed('Escape', 'Enter') || ui.hit(taps, ui.overRects.menu)) goToMenu();
+      else if (pressed('Escape', 'Enter') || ui.hit(taps, ui.boardRects.menu)) goToMenu();
       break;
   }
 }

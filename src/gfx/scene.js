@@ -25,7 +25,7 @@ import { enemyColor, playerColor } from '../combat.js';
 import { dronePosition, stepHazard } from '../physics.js';
 import { bossPattern } from '../bosses.js';
 import { particles, blasts, rings, arcs } from '../effects.js';
-import { viewBounds } from '../canvas.js';
+import { viewBounds, flat } from '../canvas.js';
 
 const DEPTH = 2; // scene units per unit of simulation distance
 const X = (x) => x - WORLD_W / 2;
@@ -233,6 +233,8 @@ export class GameScene {
 
   placeCamera(view, lead, overdrive) {
     const { stage, menuTime: t } = this;
+    // On a phone held sideways the ship stands left of the menus, and moves to the middle to launch
+    stage.shift = view.mode === 'hangar' && flat ? -165 / this.halfWidth * (1 - clamp((view.launch || 0) * 2, 0, 1)) : 0;
     if (view.mode === 'hangar') {
       stage.updateCamera(view.dt, this.hangar.pose(t, view.launch || 0));
       this.sky.position.copy(stage.camera.position);
@@ -804,17 +806,18 @@ export class GameScene {
   // ── Menu ── drawn in camera space, so it lines up with the HUD text
   drawMenu({ ship, unlocked, shipSwap, logo = true }) {
     const t = this.menuTime, m = this.menuModels, fx = this.menuFx;
-    const title = 'RESCRAMBLE', s = Math.min(8.4, this.halfWidth * 0.0305), advance = 5.35 * s, color = rgb(SHIPS[ship].color);
+    // Units are those of the interface, from the middle. Sideways the ship has the left half to itself.
+    const left = flat ? -160 : 0, title = 'RESCRAMBLE', s = flat ? 6 : Math.min(8.4, this.halfWidth * 0.0305), advance = 5.35 * s, color = rgb(SHIPS[ship].color);
     if (logo) for (let i = 0; i < title.length; i++) {
       const x = (i - (title.length - 1) / 2) * advance, wave = Math.sin(t * 1.4 - i * 0.5);
-      m.draw(`letter${title[i]}`, x, 222 + wave * 2, 30, { scale: s, sz: 1.6, rx: -0.12, ry: Math.sin(t * 0.6) * 0.22 - x * 0.0004, accent: i < 2 ? rgb('#e0213f') : rgb('#9fb0d6') });
+      m.draw(`letter${title[i]}`, x + left, (flat ? 87 : 222) + wave * 2, 30, { scale: s, sz: 1.6, rx: -0.12, ry: Math.sin(t * 0.6) * 0.22 - x * 0.0004, accent: i < 2 ? rgb('#e0213f') : rgb('#9fb0d6') });
     }
-    const pop = 1 + Math.max(0, 1 - shipSwap * 5) * 0.35, y = 62 + Math.sin(t * 1.4) * 4;
-    m.draw(`ship${ship}`, 0, y, 40, {
-      scale: 3.1 * pop, rx: 0.42, ry: t * 0.6, rz: 0, order: 'XYZ',
+    const pop = 1 + Math.max(0, 1 - shipSwap * 5) * 0.35, y = (flat ? 0 : 62) + Math.sin(t * 1.4) * 4;
+    m.draw(`ship${ship}`, left, y, 40, {
+      scale: (flat ? 2.7 : 3.1) * pop, rx: 0.42, ry: t * 0.6, rz: 0, order: 'XYZ',
       accent: unlocked ? color : rgb('#20242e'), flash: Math.max(0, 1 - shipSwap * 6) * 0.8,
     });
-    fx.add(FX.DARK, 0, y - 20, -90, 420, 260, rgb('#0a0f22'), 0.55);
+    fx.add(FX.DARK, left, y - 20, -90, 420, 260, rgb('#0a0f22'), 0.55);
   }
 }
 

@@ -2,7 +2,7 @@
 // UI - crosshair, instruments, menus and cards on the 2D layer above the 3D scene
 // ═══════════════════════════════════════════════════════
 
-import { ctx, width, height, viewBounds, screenToGame } from './canvas.js';
+import { ctx, width, viewBounds, screenToGame, flat, H, byLayout } from './canvas.js';
 import { C } from './constants.js';
 import { FUEL, SHORTCUT, OVERDRIVE, SPAWNING, PACING, COMBO, ENEMIES, RUN } from './gameconfig.js';
 import { SHIPS } from './entities.js';
@@ -15,7 +15,7 @@ import { popups } from './effects.js';
 import { touch } from './input.js';
 import { settings } from './settings.js';
 
-export const W = width(), H = height();
+export const W = width();
 export const INK = '#dfe8ff', MUTED = '#aebbdd', RED = '#ff5560', LOCK = '#3df6ff', GOLD = '#ffc53d', MINT = '#7dffc4', SCRAP = '#ffa868';
 
 // ── Primitives ──
@@ -116,10 +116,11 @@ export function renderHud(world, players, coopMode, time, startTimer, view) {
   drawSector(world, time, b.top);
   if (world.encounter) drawEncounter(world.encounter, b.top, time);
   drawTrouble(world, p, b, time);
-  // On an upright phone the pause button has the corner, so these start below it
-  const pause = touch.used ? pauseRect() : null, below = pause && right > pause.x - 6 ? pause.h : 0;
-  drawCombo(world, right, top - 8 + below, wide, time);
-  drawUpgrades(world, right, top + (wide ? 100 : 82) + below, wide);
+  // The pause button has the corner on touch screens. Upright these start below it, sideways left of it.
+  const pause = touch.used ? pauseRect() : null, below = pause && !flat && right > pause.x - 6 ? pause.h : 0;
+  drawCombo(world, flat && pause ? pause.x - 14 : right, top - 8 + below, wide && !flat, time);
+  if (flat) Object.keys(world.mods).forEach((id, i) => drawBadge(UPGRADE_BY_ID[id], b.right - 22, b.top + 82 + i * 17, 6.5, TAGS[UPGRADE_BY_ID[id].tags[0]], false));
+  else drawUpgrades(world, right, top + (wide ? 100 : 82) + below, wide);
   drawInstruments(p, world, time, b, coopMode ? players[1] : null);
   if (world.boss && world.boss.alive && world.boss.entered) drawBossBar(world.boss, time, b.top);
   if (touch.used) drawTouchControls(b, p, world);
@@ -127,10 +128,11 @@ export function renderHud(world, players, coopMode, time, startTimer, view) {
   if (world.banner) {
     const { text: title, sub, color, timer } = world.banner;
     const a = Math.min(1, timer / 18);
-    text(title, cx, H * 0.27, 58, color, { align: 'center', alpha: a, glow: 14 });
-    text(sub, cx, H * 0.27 + 36, 24, INK, { align: 'center', alpha: a });
+    const y = H * (flat ? 0.4 : 0.27); // below the displays at the top
+    text(title, cx, y, 58, color, { align: 'center', alpha: a, glow: 14 });
+    text(sub, cx, y + 36, 24, INK, { align: 'center', alpha: a });
   } else if (startTimer > 0) {
-    text('GET READY', cx, H * 0.27, 50, INK, { align: 'center', alpha: Math.min(1, startTimer / 20), glow: 12 });
+    text('GET READY', cx, H * (flat ? 0.4 : 0.27), 50, INK, { align: 'center', alpha: Math.min(1, startTimer / 20), glow: 12 });
   }
 }
 
@@ -358,20 +360,22 @@ function drawTouchControls(b, p, world) {
 
 // ── Upgrade pick ── three or four cards. Four sit in a square when the screen is narrow.
 export function cardRect(i, n) {
+  if (flat) { const w = n < 4 ? 206 : 172; return { x: W / 2 + (i - (n - 1) / 2) * (w + 9) - w / 2, y: 76, w, h: 234 }; }
   if (n < 4) return { x: W / 2 + (i - (n - 1) / 2) * 154 - 72, y: 196, w: 144, h: 256 };
   const b = viewBounds();
   if (b.right - b.left >= 640) return { x: W / 2 + (i - 1.5) * 154 - 72, y: 196, w: 144, h: 256 };
   return { x: 16 + (i % 2) * 228, y: 176 + (i >> 1) * 164, w: 220, h: 154, low: true };
 }
-export const rerollRect = { x: 165, y: 518, w: 150, h: 38 };
+const _reroll = byLayout({ r: { x: 165, y: 518, w: 150, h: 38 } }, { r: { x: 150, y: 317, w: 180, h: 38 } });
+export const rerollRect = () => _reroll.r;
 
 export function renderUpgradePick(offers, selected, world, time, age) {
-  text(world.picksLeft > 1 ? `PICK ${world.picksLeft}` : 'PICK ONE', W / 2, 108, 54, INK, { align: 'center', glow: 10 });
-  text(world.picksLeft > 1 ? 'You may take more than one.' : 'It lasts until the run ends.', W / 2, 146, 22, MUTED, { align: 'center' });
+  text(world.picksLeft > 1 ? `PICK ${world.picksLeft}` : 'PICK ONE', W / 2, flat ? 27 : 108, flat ? 38 : 54, INK, { align: 'center', glow: 10 });
+  text(world.picksLeft > 1 ? 'You may take more than one.' : 'It lasts until the run ends.', W / 2, flat ? 56 : 146, flat ? 18 : 22, MUTED, { align: 'center' });
   offers.forEach((up, i) => {
     const r = cardRect(i, offers.length), on = i === selected, color = TAGS[up.tags[0]], cx = r.x + r.w / 2;
     const rise = (1 - Math.min(1, Math.max(0, age * 4 - i * 0.35))) ** 2;
-    const y = r.y - (on ? (r.low ? 4 : 12) : 0) + rise * 60;
+    const y = r.y - (on ? (r.low || flat ? 4 : 12) : 0) + rise * 60, chars = Math.floor(r.w / 7.55);
     ctx.save();
     ctx.globalAlpha = 1;
     if (on) { ctx.shadowColor = color; ctx.shadowBlur = 26; }
@@ -388,10 +392,10 @@ export function renderUpgradePick(offers, selected, world, time, age) {
       text(up.name, cx, y + 95, 24, on ? '#ffffff' : INK, { align: 'center' });
       const tagW = up.tags.length === 2 ? 58 : 0;
       up.tags.forEach((t, k) => text(up.cursed ? 'CURSED' : t, cx + (k - (up.tags.length - 1) / 2) * tagW, y + 115, 17, TAGS[t], { align: 'center' }));
-      wrap(up.desc, 19).forEach((line, k) => text(line, cx, y + 141 + k * 17, 18, '#cbd6f2', { align: 'center' }));
+      wrap(up.desc, chars).forEach((line, k) => text(line, cx, y + 141 + k * 17, 18, '#cbd6f2', { align: 'center' }));
     }
     if (up.cursed) {
-      const lines = wrap(up.price, r.low ? 30 : 19), h = 10 + lines.length * 15;
+      const lines = wrap(up.price, r.low ? 30 : chars), h = 10 + lines.length * 15;
       rect(r.x + 8, y + r.h - 8 - h, r.w - 16, h, color, 0.22);
       lines.forEach((line, k) => text(line, cx, y + r.h - h + 5 + k * 15, 16, '#ff9db4', { align: 'center' }));
     }
@@ -401,8 +405,8 @@ export function renderUpgradePick(offers, selected, world, time, age) {
     }
     text(`${i + 1}`, r.x + r.w - 12, y + 16, 18, MUTED, { align: 'center' });
   });
-  if (world.rerolls > 0) button(rerollRect, touch.used ? 'SWAP CARDS' : 'R  SWAP CARDS', GOLD, false, time);
-  else text(touch.used ? 'TAP A CARD' : `Click a card, or press 1 to ${offers.length}`, W / 2, 530, 20, MUTED, { align: 'center' });
+  if (world.rerolls > 0) button(rerollRect(), touch.used ? 'SWAP CARDS' : 'R  SWAP CARDS', GOLD, false, time);
+  else text(touch.used ? 'TAP A CARD' : `Click a card, or press 1 to ${offers.length}`, W / 2, flat ? 336 : 530, 20, MUTED, { align: 'center' });
 }
 
 // Faceted gem in the upgrade's tag colors
@@ -422,35 +426,45 @@ export function drawBadge(up, x, y, r, color, on) {
 }
 
 // ── Menu ──
-export const menuRects = {
+// Sideways: the ship on the left, everything to press on the right
+export const menuRects = byLayout({
   prev: { x: 40, y: 200, w: 100, h: 120 }, next: { x: 340, y: 200, w: 100, h: 120 },
   start: { x: 110, y: 416, w: 260, h: 46 }, threat: { x: 378, y: 416, w: 76, h: 46 },
   tree: { x: 26, y: 472, w: 138, h: 36 }, mode: { x: 171, y: 472, w: 138, h: 36 }, help: { x: 316, y: 472, w: 138, h: 36 },
-};
+  scrap: { x: 90, y: 378, w: 300, h: 24 },
+}, {
+  prev: { x: -106, y: 126, w: 90, h: 120 }, next: { x: 176, y: 126, w: 90, h: 120 },
+  start: { x: 306, y: 62, w: 288, h: 58 }, threat: { x: 454, y: 184, w: 140, h: 46 },
+  tree: { x: 306, y: 129, w: 140, h: 46 }, mode: { x: 454, y: 129, w: 140, h: 46 }, help: { x: 306, y: 184, w: 140, h: 46 },
+  scrap: { x: -40, y: 304, w: 240, h: 34 },
+});
 
 // saved: the run waiting in the hangar, or null. pure: skill tree switched off for the next run.
 export function renderMenu(time, selected, progress, scores, saved, pure, threat, scrapArmed, note) {
   const ship = SHIPS[selected], unlocked = progress.unlockedShips.includes(selected);
-  text(note || 'Four landscapes. Four bosses. One way home.', W / 2, 150, 22, note ? GOLD : INK, { align: 'center' });
+  // c: middle of the ship's side, l: its lines of text
+  const c = flat ? 80 : W / 2, l = flat ? [264, 291, 309, 327] : [350, 371, 387, 403], start = menuRects.start, lane = start.x + start.w / 2;
+  if (!flat) text(note || 'Four landscapes. Four bosses. One way home.', W / 2, 150, 22, note ? GOLD : INK, { align: 'center' });
+  else if (note) text(note, W / 2, 30, 18, GOLD, { align: 'center' });
 
   if (saved) {
     const own = SHIPS[saved.players[0].shipType || 0], { world } = saved;
-    text('YOUR SHIP IS IN THE HANGAR', W / 2, 342, 27, own.color, { align: 'center', glow: 8 });
-    text(`${own.name}   Landscape ${world.sector + 1} cleared   ${fmt(saved.players.reduce((s, p) => s + p.score, 0))} points`, W / 2, 367, 20, INK, { align: 'center' });
-    if (scrapArmed) text(touch.used ? 'Tap again to give up this run' : 'Press N again to give up this run', W / 2, 390, 18, RED, { align: 'center' });
-    else text(touch.used ? 'Start over' : 'N  Start over', W / 2, 390, 18, MUTED, { align: 'center' });
+    text('YOUR SHIP IS IN THE HANGAR', c, flat ? 264 : 342, flat ? 25 : 27, own.color, { align: 'center', glow: 8 });
+    text(`${own.name}   Landscape ${world.sector + 1} cleared   ${fmt(saved.players.reduce((s, p) => s + p.score, 0))} points`, c, flat ? 291 : 367, flat ? 17.5 : 20, INK, { align: 'center' });
+    if (scrapArmed) text(touch.used ? 'Tap again to give up this run' : 'Press N again to give up this run', c, flat ? 321 : 390, 18, RED, { align: 'center' });
+    else text(touch.used ? 'Start over' : 'N  Start over', c, flat ? 321 : 390, 18, MUTED, { align: 'center' });
   } else {
     const nudge = Math.sin(time * 4) * 3;
-    text('<', 86 - nudge, 262, 52, ship.color, { align: 'center' });
-    text('>', 394 + nudge, 262, 52, ship.color, { align: 'center' });
-    text(ship.name, W / 2, 350, 40, unlocked ? ship.color : '#7a8199', { align: 'center', glow: unlocked ? 10 : 0 });
+    text('<', c - (flat ? 140 : 154) - nudge, flat ? 186 : 262, 52, ship.color, { align: 'center' });
+    text('>', c + (flat ? 140 : 154) + nudge, flat ? 186 : 262, 52, ship.color, { align: 'center' });
+    text(ship.name, c, l[0], flat ? 38 : 40, unlocked ? ship.color : '#7a8199', { align: 'center', glow: unlocked ? 10 : 0 });
     if (unlocked) {
-      text(ship.ability, W / 2, 371, 19, INK, { align: 'center' });
-      text(`${ship.bombName}: ${ship.bombDesc}`, W / 2, 387, 17, '#ff9af6', { align: 'center' });
-      text(`Starts with ${UPGRADE_BY_ID[ship.card].name}`, W / 2, 403, 17, MINT, { align: 'center' });
+      text(ship.ability, c, l[1], 19, INK, { align: 'center' });
+      text(`${ship.bombName}: ${ship.bombDesc}`, c, l[2], 17, '#ff9af6', { align: 'center' });
+      text(`Starts with ${UPGRADE_BY_ID[ship.card].name}`, c, l[3], 17, MINT, { align: 'center' });
     } else {
-      text('LOCKED', W / 2, 376, 20, RED, { align: 'center' });
-      text(ship.unlock, W / 2, 396, 18, INK, { align: 'center' });
+      text('LOCKED', c, l[1] + 4, 20, RED, { align: 'center' });
+      text(ship.unlock, c, l[2] + 7, 18, INK, { align: 'center' });
     }
   }
 
@@ -464,18 +478,19 @@ export function renderMenu(time, selected, progress, scores, saved, pure, threat
   }
   const ready = affordable(progress);
   button(menuRects.tree, '', SCRAP, false, time);
-  text(touch.used ? 'SKILLS' : 'T  SKILLS', menuRects.tree.x + 12, 490, 20, SCRAP);
-  scrap(menuRects.tree.x + 128, 490, progress.salvage, 18, { align: 'right' });
+  const tree = menuRects.tree, middle = tree.y + tree.h / 2;
+  text(touch.used ? 'SKILLS' : 'T  SKILLS', tree.x + 12, middle, 20, SCRAP);
+  scrap(tree.x + tree.w - 10, middle, progress.salvage, 18, { align: 'right' });
   if (ready) dot(menuRects.tree, time);
   button(menuRects.mode, `${touch.used ? '' : 'P  '}${pure ? 'NO' : 'WITH'} SKILLS`, pure ? '#ffffff' : MINT, false, time);
   button(menuRects.help, touch.used ? 'HELP' : 'H  HELP', MUTED, false, time);
 
-  text(pure ? 'BEST WITHOUT SKILLS' : 'BEST WITH SKILLS', W / 2, 526, 17, pure ? '#ffffff' : MINT, { align: 'center', alpha: 0.85 });
-  if (scores && scores.length) scores.slice(0, 3).forEach((s, i) => scoreRow(s, i, 544 + i * 17, 17, INK, 0.8));
-  else text('No scores yet.', W / 2, 548, 17, MUTED, { align: 'center' });
+  text(pure ? 'BEST WITHOUT SKILLS' : 'BEST WITH SKILLS', lane, flat ? 252 : 526, 17, pure ? '#ffffff' : MINT, { align: 'center', alpha: 0.85 });
+  if (scores && scores.length) scores.slice(0, 3).forEach((s, i) => scoreRow(s, i, (flat ? 272 : 544) + i * (flat ? 18 : 17), 17, INK, 0.8, lane));
+  else text('No scores yet.', lane, flat ? 274 : 548, 17, MUTED, { align: 'center' });
   const view = viewBounds();
-  if (touch.used) text(settings.leftHanded ? 'Right thumb steers    Left thumb fires' : 'Left thumb steers    Right thumb fires', W / 2, 612, 18, INK, { align: 'center', alpha: 0.85 });
-  else if (view.right - view.left < 600) text('WASD fly    Space fire    B ability    Shift roll    2 co-op', W / 2, 612, 17, INK, { align: 'center', alpha: 0.85 });
+  if (touch.used) text(settings.leftHanded ? 'Right thumb steers    Left thumb fires' : 'Left thumb steers    Right thumb fires', lane, flat ? 340 : 612, flat ? 16 : 18, INK, { align: 'center', alpha: 0.85 });
+  else if (flat || view.right - view.left < 600) text('WASD fly    Space fire    B ability    Shift roll    2 co-op', lane, flat ? 340 : 612, flat ? 15 : 17, INK, { align: 'center', alpha: 0.85 });
   else {
     text('Mouse or WASD to fly    Click or Space to fire    Right click or B for ability    Shift to roll', W / 2, 606, 17, INK, { align: 'center', alpha: 0.85 });
     text('2 co-op    V cockpit view    M mute', W / 2, 624, 17, INK, { align: 'center', alpha: 0.85 });
@@ -506,7 +521,6 @@ export function renderAccount(who, status, time) {
   text('ONLINE SAVE', r.x + 12, r.y + 13, 17, '#ffffff'); // not the address: people stream and share screens
   text(label, r.x + 12, r.y + 28, 13.5, color);
 }
-export const scrapRunRect = { x: 90, y: 378, w: 300, h: 24 };
 
 // A small beat in the corner of a button: something here can be bought
 export function dot(r, time) {
@@ -516,8 +530,8 @@ export function dot(r, time) {
   ctx.restore();
 }
 
-function scoreRow(s, i, y, size, color, alpha) {
-  const x = W / 2, k = size / 17; // columns widen with the text
+function scoreRow(s, i, y, size, color, alpha, x = W / 2) {
+  const k = size / 17; // columns widen with the text
   text(`${i + 1}`, x - 112 * k, y, size, MUTED, { alpha, align: 'right' });
   text((s.name || '???').slice(0, 12), x - 100 * k, y, size, color, { alpha });
   text((s.ship || '').slice(0, 8), x + 8 * k, y, size, MUTED, { alpha });
@@ -529,15 +543,20 @@ export function pauseRect() {
   const b = viewBounds(), px = (b.right - b.left) / window.innerWidth, size = 48 * px;
   return { x: b.right - size - 8 * px, y: b.top + 8 * px, w: size, h: size };
 }
-export const pausedRects = {
+export const pausedRects = byLayout({
   resume: { x: 110, y: 270, w: 260, h: 50 },
   restart: { x: 110, y: 332, w: 126, h: 40 }, end: { x: 244, y: 332, w: 126, h: 40 },
   view: { x: 110, y: 382, w: 126, h: 40 }, sound: { x: 244, y: 382, w: 126, h: 40 },
   settings: { x: 110, y: 432, w: 126, h: 40 }, help: { x: 244, y: 432, w: 126, h: 40 },
-};
+}, {
+  resume: { x: 70, y: 78, w: 340, h: 56 },
+  restart: { x: 70, y: 144, w: 166, h: 46 }, end: { x: 244, y: 144, w: 166, h: 46 },
+  view: { x: 70, y: 198, w: 166, h: 46 }, sound: { x: 244, y: 198, w: 166, h: 46 },
+  settings: { x: 70, y: 252, w: 166, h: 46 }, help: { x: 244, y: 252, w: 166, h: 46 },
+});
 export function renderPaused(time, muted, chase) {
   const key = (k, label) => touch.used ? label : `${k}  ${label}`;
-  text('PAUSED', W / 2, 214, 64, C.title, { align: 'center', glow: 14 });
+  text('PAUSED', W / 2, flat ? 42 : 214, flat ? 50 : 64, C.title, { align: 'center', glow: 14 });
   button(pausedRects.resume, key('ESC', 'RESUME'), C.title, true, time);
   button(pausedRects.restart, key('R', 'RESTART'), INK, false, time);
   button(pausedRects.end, key('X', 'END RUN'), GOLD, false, time);
@@ -545,13 +564,15 @@ export function renderPaused(time, muted, chase) {
   button(pausedRects.sound, key('M', muted ? 'UNMUTE' : 'MUTE'), INK, false, time);
   button(pausedRects.settings, key('O', 'SETTINGS'), INK, false, time);
   button(pausedRects.help, key('H', 'HELP'), INK, false, time);
-  text('Salvage you found is safe, whatever you choose.', W / 2, 498, 19, MUTED, { align: 'center' });
+  text('Salvage you found is safe, whatever you choose.', W / 2, flat ? 326 : 498, 19, MUTED, { align: 'center' });
 }
 
 // ── Game over ──
-export const overRects = {
+export const overRects = byLayout({
   retry: { x: 90, y: 412, w: 300, h: 50 }, tree: { x: 90, y: 472, w: 300, h: 38 }, save: { x: 90, y: 520, w: 146, h: 38 }, menu: { x: 244, y: 520, w: 146, h: 38 },
-};
+}, {
+  retry: { x: 322, y: 74, w: 272, h: 60 }, tree: { x: 322, y: 146, w: 272, h: 48 }, save: { x: 322, y: 206, w: 132, h: 48 }, menu: { x: 462, y: 206, w: 132, h: 48 },
+});
 
 export function button(r, label, color, solid, time) {
   ctx.save();
@@ -565,26 +586,27 @@ export function button(r, label, color, solid, time) {
 
 // run: summary built by main.js when the last ship goes down or the pilot calls it a day
 export function renderGameOver(run, progress, time, age) {
-  text(run.cause || 'GAME OVER', W / 2, 62, 54, run.ended ? MINT : RED, { align: 'center', glow: 12 });
-  text(fmt(run.score), W / 2, 114, 58, INK, { align: 'center' });
-  text(run.score > run.prevScore && run.prevScore > 0 ? 'NEW HIGH SCORE' : `${run.kills} kills   best combo ${run.bestCombo}   ${run.grazes} grazes   ${run.perfects} perfect rolls`,
-    W / 2, 150, 20, run.score > run.prevScore && run.prevScore > 0 ? GOLD : MUTED, { align: 'center' });
+  const c = flat ? 96 : W / 2; // sideways the summary is on the left, what to do next on the right
+  text(run.cause || 'GAME OVER', c, flat ? 34 : 62, flat ? 42 : 54, run.ended ? MINT : RED, { align: 'center', glow: 12 });
+  text(fmt(run.score), c, flat ? 78 : 114, flat ? 48 : 58, INK, { align: 'center' });
+  text(run.score > run.prevScore && run.prevScore > 0 ? 'NEW HIGH SCORE' : `${run.kills} kills   best combo ${run.bestCombo}   ${run.grazes} grazes${flat ? '' : `   ${run.perfects} perfect rolls`}`,
+    c, flat ? 112 : 150, flat ? 18 : 20, run.score > run.prevScore && run.prevScore > 0 ? GOLD : MUTED, { align: 'center' });
 
   if (run.ended) {
-    drawPips(W / 2, 214, run.cleared, 1.5);
-    text(run.won ? 'You won the run.' : `${run.cleared} of ${RUN.landscapes} landscapes cleared.`, W / 2, 254, 22, INK, { align: 'center' });
+    drawPips(c, flat ? 176 : 214, run.cleared, 1.5);
+    text(run.won ? 'You won the run.' : `${run.cleared} of ${RUN.landscapes} landscapes cleared.`, c, flat ? 214 : 254, 22, INK, { align: 'center' });
   } else drawSoClose(run, Math.min(1, age * 1.6));
 
-  let y = 324;
+  let y = flat ? 276 : 324;
   // The one thing a lost run always leaves behind, counted up
   const found = Math.round(run.salvage * (1 - (1 - Math.min(1, age / 1.1)) ** 3));
-  scrap(W / 2, y, `+${fmt(found)}  salvage`, 30, { align: 'center' }); y += 30;
+  scrap(c, y, `+${fmt(found)}  salvage`, 30, { align: 'center' }); y += 30;
   for (const idx of run.unlocks) {
-    text(`${SHIPS[idx].name} UNLOCKED`, W / 2, y, 26, SHIPS[idx].color, { align: 'center', glow: 12 });
+    text(`${SHIPS[idx].name} UNLOCKED`, c, y, flat ? 22 : 26, SHIPS[idx].color, { align: 'center', glow: 12 });
     y += 23;
   }
   const ready = affordable(progress);
-  if (!run.unlocks.length || ready) text(ready ? `You can afford ${ready} new skill${ready === 1 ? '' : 's'}.` : 'It stays yours. Spend it on skills.', W / 2, Math.min(y, 396), 20, ready ? GOLD : MUTED, { align: 'center' });
+  if (!run.unlocks.length || ready) text(ready ? `You can afford ${ready} new skill${ready === 1 ? '' : 's'}.` : 'It stays yours. Spend it on skills.', c, Math.min(y, flat ? 348 : 396), flat ? 18 : 20, ready ? GOLD : MUTED, { align: 'center' });
   button(overRects.retry, touch.used ? 'RETRY' : 'R  RETRY', C.title, true, time);
   button(overRects.tree, touch.used ? 'SKILL TREE' : 'T  SKILL TREE', SCRAP, false, time);
   if (ready) dot(overRects.tree, time);
@@ -606,7 +628,7 @@ export function drawPips(cx, y, done, size = 1, places = []) {
 
 // One bar: where you died, your best, and the next goal
 function drawSoClose(run, reveal) {
-  const x = 60, w = 360, y = 208, h = 22;
+  const w = flat ? 340 : 360, x = flat ? 96 - w / 2 : 60, y = flat ? 162 : 208, h = 22;
   const lv = (t) => t / SPAWNING.difficultyRampFrames + 1;
   const now = lv(run.time), best = run.prevTime > 0 ? lv(run.prevTime) : 0;
   const newBest = run.time > run.prevTime;
@@ -637,7 +659,7 @@ function drawSoClose(run, reveal) {
     : newBest && run.prevTime > 0 ? 'Your longest run yet.'
     : !newBest ? `${gap} second${gap === 1 ? '' : 's'} short of your best run.`
     : `The boss was ${Math.ceil((goal - now) * SPAWNING.difficultyRampFrames / 60)} seconds away.`;
-  text(line, W / 2, y + h + 48, 21, INK, { align: 'center' });
+  text(line, x + w / 2, y + h + (flat ? 50 : 48), flat ? 19 : 21, INK, { align: 'center' });
 }
 
 export function renderNameEntry(run, name, time) {
@@ -648,79 +670,94 @@ export function renderNameEntry(run, name, time) {
   text(name.trim() ? 'ENTER to submit    ESC to go back' : 'Type your name', W / 2, 330, 22, MUTED, { align: 'center' });
 }
 
-export const boardRects = { other: { x: 130, y: 104, w: 220, h: 30 } };
+export const boardRects = byLayout(
+  { other: { x: 130, y: 104, w: 220, h: 30 }, menu: { x: 244, y: 520, w: 146, h: 38 } },
+  { other: { x: -24, y: 52, w: 240, h: 40 }, menu: { x: 322, y: 146, w: 272, h: 48 } });
 export function renderLeaderboard(run, mode, scores, status, name, time) {
-  text('LEADERBOARD', W / 2, 62, 48, C.title, { align: 'center', glow: 10 });
-  text(mode === 'pure' ? '<   WITHOUT SKILLS   >' : '<   WITH SKILLS   >', W / 2, 119, 24, mode === 'pure' ? '#ffffff' : MINT, { align: 'center' });
-  if (status === 'loading') text('Saving...', W / 2, 170, 22, MUTED, { align: 'center' });
-  if (status === 'failed') text('Score not saved. The server could not be reached.', W / 2, 92, 19, RED, { align: 'center' });
+  const c = flat ? 96 : W / 2;
+  text('LEADERBOARD', c, flat ? 32 : 62, flat ? 40 : 48, C.title, { align: 'center', glow: 10 });
+  text(mode === 'pure' ? '<   WITHOUT SKILLS   >' : '<   WITH SKILLS   >', c, flat ? 72 : 119, 24, mode === 'pure' ? '#ffffff' : MINT, { align: 'center' });
+  if (status === 'loading') text('Saving...', c, flat ? 120 : 170, 22, MUTED, { align: 'center' });
+  if (status === 'failed') text('Score not saved. The server could not be reached.', flat ? 458 : W / 2, flat ? 48 : 92, flat ? 15 : 19, RED, { align: 'center' });
   scores.slice(0, 10).forEach((s, i) => {
     const you = mode === run.mode && s.name === name && s.score === run.score;
-    scoreRow(s, i, 166 + i * 22, 21, you ? GOLD : INK, you ? 1 : 0.8);
+    scoreRow(s, i, (flat ? 112 : 166) + i * (flat ? 25 : 22), 21, you ? GOLD : INK, you ? 1 : 0.8, c);
   });
   button(overRects.retry, touch.used ? 'RETRY' : 'R  RETRY', C.title, true, time);
-  button(overRects.menu, touch.used ? 'MENU' : 'ESC  MENU', MUTED, false, time);
+  button(boardRects.menu, touch.used ? 'MENU' : 'ESC  MENU', MUTED, false, time);
 }
 
 // ── Help ──
 export const HELP_PAGES = 7;
-export const helpRects = {
-  link: { x: 100, y: H - 62, w: 280, h: 22 }, prev: { x: 20, y: H - 40, w: 120, h: 36 },
-  next: { x: 340, y: H - 40, w: 120, h: 36 }, close: { x: 160, y: H - 40, w: 160, h: 36 },
-};
+export const helpRects = byLayout({
+  link: { x: 100, y: 578, w: 280, h: 22 }, prev: { x: 20, y: 600, w: 120, h: 36 },
+  next: { x: 340, y: 600, w: 120, h: 36 }, close: { x: 160, y: 600, w: 160, h: 36 },
+}, {
+  link: { x: 340, y: 296, w: 250, h: 22 }, prev: { x: -110, y: 312, w: 130, h: 44 },
+  next: { x: 460, y: 312, w: 130, h: 44 }, close: { x: 130, y: 312, w: 220, h: 44 },
+});
 
 export function renderHelp(page, muted) {
-  panel(16, 12, W - 32, H - 24, { fill: 'rgba(6,10,24,0.9)' });
+  if (flat) panel(-118, 4, 716, 352, { fill: 'rgba(6,10,24,0.92)' }); else panel(16, 12, W - 32, H - 24, { fill: 'rgba(6,10,24,0.9)' });
   const L = 40, R = 190;
-  const head = (s, y, color = C.title) => text(s, L, y, 30, color);
-  const row = (a, b, y, color = INK) => { text(a, L, y, 20, color); text(b, R, y, 20, '#cbd6f2'); };
+  // Written as one column. Sideways, the first section that starts too low opens a second one.
+  let column = 0, lift = 0;
+  const say = (s, x, y, size, color) => (flat ? text(s, x - 140 + column * 352, y - lift, size * 0.92, color) : text(s, x, y, size, color));
+  const turn = (y, top) => { if (flat && !column) { column = 1; lift = y - top; } };
+  const head = (s, y, color = C.title) => { if (y > 215) turn(y, 44); say(s, L, y, 30, color); };
+  const row = (a, b, y, color = INK) => { say(a, L, y, 20, color); say(b, R, y, 20, '#cbd6f2'); };
   let y = 44;
   if (page === 0) {
     head('CONTROLS', y); y += 34;
-    for (const [a, b] of [['Fly', 'Mouse, WASD or arrows'], ['Fire', 'Left click or Space'], ['Ability', 'Right click or B'], ['Barrel roll', 'Shift, Q or E'], ['Cockpit view', 'V'], ['Settings', 'O on the menu or while paused'], ['Pause', touch.used ? 'Button, top right' : 'Esc'], ['Retry', 'R after you die'], ['Mute', 'M']]) { row(a, b, y); y += 24; }
+    const [steer, fire] = settings.leftHanded ? ['Right', 'Left'] : ['Left', 'Right'];
+    const controls = touch.used
+      ? [['Fly', `${steer} thumb, anywhere`], ['Fire', settings.autoFire ? 'By itself' : `${fire} thumb, low down`], ['Ability', 'The B button'], ['Barrel roll', 'The ROLL button'], ['Pause', 'Button, top right'], ['Cockpit view', 'While paused'], ['Settings', 'Menu, or while paused'], ['Mute', 'While paused']]
+      : [['Fly', 'Mouse, WASD or arrows'], ['Fire', 'Left click or Space'], ['Ability', 'Right click or B'], ['Barrel roll', 'Shift, Q or E'], ['Cockpit view', 'V'], ['Settings', 'O, menu or paused'], ['Pause', 'Esc'], ['Retry', 'R after you die'], ['Mute', 'M']];
+    for (const [a, b] of controls) { row(a, b, y); y += 24; }
     y += 18; head('FUEL IS EVERYTHING', y, GOLD); y += 34;
-    for (const s of ['At zero you lose a life and switch to a reserve.', 'Kills and fuel cells refill it.', 'Abilities use a stored charge first.', 'With no charge, they burn 25% of your fuel.', 'Let a shot graze past you to gain fuel.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    for (const s of ['At zero you lose a life and switch to a reserve.', 'Kills and fuel cells refill it.', 'Abilities use a stored charge first.', 'With no charge, they burn 25% of your fuel.', 'Let a shot graze past you to gain fuel.']) { say(s, L, y, 20, '#cbd6f2'); y += 23; }
     y += 18; head('HAZARDS', y, '#ff8a1f'); y += 32;
-    for (const s of ['Orange hoops mark the path a saw will take.', 'A hit strips your weapons and halves your fuel.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    for (const s of ['Orange hoops mark the path a saw will take.', 'A hit strips your weapons and halves your fuel.']) { say(s, L, y, 20, '#cbd6f2'); y += 23; }
   } else if (page === 1) {
     head('THE RUN', y, MINT); y += 32;
-    for (const s of ['Four landscapes, each with a swarm, then a boss.', 'After every boss you return to the hangar.', 'Clear all four to win, then fly on if you dare.', 'The run is saved while you are in the hangar.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    for (const s of ['Four landscapes, each with a swarm, then a boss.', 'After every boss you return to the hangar.', 'Clear all four to win, then fly on if you dare.', 'The run is saved while you are in the hangar.']) { say(s, L, y, 20, '#cbd6f2'); y += 23; }
     y += 14; head('SALVAGE AND SKILLS', y, SCRAP); y += 32;
-    for (const s of ['Enemies drop salvage. Bosses drop a lot.', 'You keep it when you die. Spend it on skills,', 'which last forever, or on repairs for this run.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    for (const s of ['Enemies drop salvage. Bosses drop a lot.', 'You keep it when you die. Spend it on skills,', 'which last forever, or on repairs for this run.']) { say(s, L, y, 20, '#cbd6f2'); y += 23; }
     y += 14; head('ROUTES', y, '#ff9a6a'); y += 32;
-    for (const s of ['Harder routes pay more salvage.', 'The mild one is there for when you are hurt.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    for (const s of ['Harder routes pay more salvage.', 'The mild one is there for when you are hurt.']) { say(s, L, y, 20, '#cbd6f2'); y += 23; }
     y += 14; head('PLAYING WITHOUT SKILLS', y, '#ffffff'); y += 32;
-    for (const s of ['Every card is open and no skill counts, so', 'everyone flies the same ship. It has its own', 'leaderboard.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    for (const s of ['Every card is open and no skill counts, so', 'everyone flies the same ship. It has its own', 'leaderboard.']) { say(s, L, y, 20, '#cbd6f2'); y += 23; }
   } else if (page === 2) {
     head('COMBO', y, '#ffe14d'); y += 32;
-    for (const s of ['Kills raise your multiplier, up to x5.', 'Hits keep the timer alive. Losing a life ends it.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    for (const s of ['Kills raise your multiplier, up to x5.', 'Hits keep the timer alive. Losing a life ends it.']) { say(s, L, y, 20, '#cbd6f2'); y += 23; }
     y += 12; head('SWARM, BOSS, BREATHE', y, '#ff5af0'); y += 32;
-    for (const s of ['A swarm hits at LV 5, 15, 25...', 'A boss arrives at LV 10, 20, 30...', 'After each one you rest, then pick a card.', 'Cards last for the run. Matching tags combine.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    for (const s of ['A swarm hits at LV 5, 15, 25...', 'A boss arrives at LV 10, 20, 30...', 'After each one you rest, then pick a card.', 'Cards last for the run. Matching tags combine.']) { say(s, L, y, 20, '#cbd6f2'); y += 23; }
     y += 12; head('READ THE BOSS', y, RED); y += 32;
-    for (const s of ['Every landscape has its own. Marks show where', 'each attack will land, before it does.', 'Dreadnought: hit the core when it opens.', 'Whiteout: break its armour, then its core.', 'Cindermaw: hit it while it charges.', 'The Mirror: find the real one.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    for (const s of ['Every landscape has its own. Marks show where', 'each attack will land, before it does.', 'Dreadnought: hit the core when it opens.', 'Whiteout: break its armour, then its core.', 'Cindermaw: hit it while it charges.', 'The Mirror: find the real one.']) { say(s, L, y, 20, '#cbd6f2'); y += 23; }
   } else if (page === 3) {
     head('BARREL ROLL', y, '#ffffff'); y += 32;
-    for (const s of ['Rolling knocks shots away. Press just as the ring', 'closes and turns white, and they fly back at the', 'enemy, with bonus fuel for you.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    for (const s of ['Rolling knocks shots away. Press just as the ring', 'closes and turns white, and they fly back at the', 'enemy, with bonus fuel for you.']) { say(s, L, y, 20, '#cbd6f2'); y += 23; }
     y += 18; head('HIDDEN GAPS', y, '#ffe9a8'); y += 32;
-    for (const s of ['Gold sparks along one wall, and a chime from', 'that side, mean there is a way in. Fly the open', 'side of each slab and you come out a level ahead.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    for (const s of ['Gold sparks along one wall, and a chime from', 'that side, mean there is a way in. Fly the open', 'side of each slab and you come out a level ahead.']) { say(s, L, y, 20, '#cbd6f2'); y += 23; }
     y += 18; head('OVERDRIVE', y, GOLD); y += 32;
-    for (const s of ['A rare gold star. For 10 seconds nothing can', 'hurt you and enemies run. Ram them.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    for (const s of ['A rare gold star. For 10 seconds nothing can', 'hurt you and enemies run. Ram them.']) { say(s, L, y, 20, '#cbd6f2'); y += 23; }
   } else if (page === 4) {
     head('THE LANDSCAPE BITES', y, '#ffcf8f'); y += 32;
-    for (const s of ['Dust Canyon: storms push you and hide enemies.', 'Frost Rift: ice falls through the marked columns.', 'Ember Gorge: geysers. Fly over or around them.', 'They burn enemies too.', 'Crystal Hollow: crystals split every shot.', 'Yours come out hunting.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    for (const s of ['Dust Canyon: storms push you and hide enemies.', 'Frost Rift: ice falls through the marked columns.', 'Ember Gorge: geysers. Fly over or around them.', 'They burn enemies too.', 'Crystal Hollow: crystals split every shot.', 'Yours come out hunting.']) { say(s, L, y, 20, '#cbd6f2'); y += 23; }
     y += 14; head('ENCOUNTERS', y, MINT); y += 32;
-    for (const s of ['Save a freighter and its escort joins you.', 'Bring down a gold raider before it escapes.', 'In the hangar, somebody may offer you a deal.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    for (const s of ['Save a freighter and its escort joins you.', 'Bring down a gold raider before it escapes.', 'In the hangar, somebody may offer you a deal.']) { say(s, L, y, 20, '#cbd6f2'); y += 23; }
     y += 14; head('CURSED CARDS', y, TAGS.CURSE); y += 32;
-    for (const s of ['Stronger than anything else, at a price.', 'The price is written on the card.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
+    for (const s of ['Stronger than anything else, at a price.', 'The price is written on the card.']) { say(s, L, y, 20, '#cbd6f2'); y += 23; }
   } else if (page === 5) {
     head('SHIPS', y); y += 32;
     for (const s of SHIPS) {
-      text(s.name, L, y, 22, s.color); text(s.ability, R - 20, y, 19, INK); y += 19;
-      text(s.unlock, L, y, 17, MUTED); text(s.bombName, R - 20, y, 17, '#ff9af6'); y += 27;
+      say(s.name, L, y, 22, s.color); say(s.ability, R - 20, y, 19, INK); y += 19;
+      say(s.unlock, L, y, 17, MUTED); say(s.bombName, R - 20, y, 17, '#ff9af6'); y += 27;
     }
     y += 6; head('POWER-UPS', y); y += 30;
     for (const [i, s, c] of [['', 'Spread, up to level 3', MINT], ['', 'Rapid fire, up to level 2', MINT], ['', 'Rockets with area damage', '#ffa04a'], ['', 'Shield, 3 hits', '#5a9dff'], ['', 'Speed boost', '#5fd0ff'], ['', 'One free ability charge', '#ff7af3']]) {
-      rect(L, y - 6, 12, 12, c); text(s + i, L + 24, y, 20, '#cbd6f2'); y += 22;
+      if (flat) rect(L - 140 + column * 352, y - lift - 6, 12, 12, c); else rect(L, y - 6, 12, 12, c);
+      say(s + i, L + 24, y, 20, '#cbd6f2'); y += 22;
     }
   } else {
     head('ENEMIES', y); y += 34;
@@ -730,15 +767,17 @@ export function renderHelp(page, muted) {
     };
     for (const type in notes) {
       const e = ENEMIES[type];
-      text(notes[type], L, y, 21, enemyColor(type)); y += 19;
-      text(`${e.hp} HP   ${e.score} points`, L, y, 18, MUTED); y += 28;
+      if (y > 240) turn(y, 78);
+      say(notes[type], L, y, 21, enemyColor(type)); y += 19;
+      say(`${e.hp} HP   ${e.score} points`, L, y, 18, MUTED); y += 28;
     }
-    text('A red ring around a shot means it will hit you.', L, y + 6, 20, INK);
+    say('A red ring around a shot means it will hit you.', L, y + 6, 20, INK);
   }
-  text('github.com/HibiZA/rescramble', W / 2, H - 52, 18, MUTED, { align: 'center' });
-  if (page > 0) text('< A', 60, H - 28, 22, INK, { align: 'center' });
-  if (page < HELP_PAGES - 1) text('D >', W - 60, H - 28, 22, INK, { align: 'center' });
-  text(`${page + 1}/${HELP_PAGES}   ESC close   M ${muted ? 'unmute' : 'mute'}`, W / 2, H - 28, 20, MUTED, { align: 'center' });
+  const foot = H - (flat ? 25 : 28), middle = (r) => r.x + r.w / 2;
+  text('github.com/HibiZA/rescramble', middle(helpRects.link), flat ? 307 : H - 52, flat ? 15 : 18, MUTED, { align: 'center' });
+  if (page > 0) text(touch.used ? '<  BACK' : '< A', middle(helpRects.prev), foot, 22, INK, { align: 'center' });
+  if (page < HELP_PAGES - 1) text(touch.used ? 'NEXT  >' : 'D >', middle(helpRects.next), foot, 22, INK, { align: 'center' });
+  text(touch.used ? `${page + 1}/${HELP_PAGES}   CLOSE` : `${page + 1}/${HELP_PAGES}   ESC close   M ${muted ? 'unmute' : 'mute'}`, W / 2, foot, 20, MUTED, { align: 'center' });
 }
 
 export function renderFps(fps) {

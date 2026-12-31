@@ -4,7 +4,7 @@
 import { canvas } from './canvas.js';
 
 const STYLE = `
-.win{position:fixed;inset:0;margin:auto;width:min(400px,calc(100vw - 24px));max-height:calc(100dvh - 16px);height:fit-content;overflow:auto;overscroll-behavior:contain;border:1px solid #53618c;background:#0a1126;color:#dfe8ff;font:500 16px/1.4 Oxanium,sans-serif;padding:20px 22px 18px;clip-path:polygon(16px 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%,0 16px)}
+.win{position:fixed;inset:0;margin:auto;width:min(400px,calc(100vw - 24px));max-height:calc(100dvh - 16px);height:fit-content;overflow:auto;overscroll-behavior:contain;scroll-padding-bottom:88px;border:1px solid #53618c;background:#0a1126;color:#dfe8ff;font:500 16px/1.4 Oxanium,sans-serif;padding:20px 22px 18px;clip-path:polygon(16px 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%,0 16px)}
 .win::backdrop{background:rgba(4,7,18,.72)}
 .win h2{font-size:23px;font-weight:700;color:#19f0d0;margin:0 0 4px;letter-spacing:.02em}
 .win p{margin:0 0 12px;color:#b9c5e6}

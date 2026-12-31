@@ -3,29 +3,9 @@
 // managers, phone keyboards and screen readers work as usual
 // ═══════════════════════════════════════════════════════
 
-import { canvas } from './canvas.js';
+import { win, el, openWindow, closeWindow } from './dialog.js';
 import { account } from './storage.js';
 import { signUp, logIn, logOut, leaveQuietly, recover, newRecoveryCode, deleteAccount, hasGuestProgress, cloudStatus, syncNow } from './cloud.js';
-
-const STYLE = `
-.acc{position:fixed;inset:0;margin:auto;width:min(400px,calc(100vw - 24px));max-height:calc(100dvh - 16px);height:fit-content;overflow:auto;border:1px solid #53618c;background:#0a1126;color:#dfe8ff;font:500 16px/1.4 Oxanium,sans-serif;padding:20px 22px 18px;clip-path:polygon(16px 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%,0 16px)}
-.acc::backdrop{background:rgba(4,7,18,.72)}
-.acc h2{font-size:23px;font-weight:700;color:#19f0d0;margin:0 0 4px;letter-spacing:.02em}
-.acc p{margin:0 0 12px;color:#b9c5e6}
-.acc label{display:block;margin:0 0 11px;font-size:14px;color:#aebbdd}
-.acc input:not([type=checkbox]){display:block;width:100%;margin-top:4px;padding:11px 12px;border:1px solid #42507a;border-radius:0;background:#050a1a;color:#fff;font:500 17px Oxanium,sans-serif}
-.acc input:focus-visible,.acc button:focus-visible{outline:2px solid #19f0d0;outline-offset:2px}
-.acc .tick{display:flex;gap:10px;align-items:flex-start;font-size:15px;color:#dfe8ff}
-.acc .tick input{width:20px;height:20px;flex:none;margin:1px 0 0;accent-color:#19f0d0}
-.acc button{font:700 17px Oxanium,sans-serif;cursor:pointer;min-height:46px;border:1px solid #53618c;background:none;color:#dfe8ff;padding:8px 14px}
-.acc button.go{width:100%;border:0;background:#19f0d0;color:#06101c}
-.acc button.go:disabled{opacity:.55;cursor:default}
-.acc .row{display:flex;gap:8px;margin-top:10px}.acc .row button{flex:1;font-size:15px;font-weight:600}
-.acc .bad{color:#ff8b95;min-height:0;margin:0 0 10px}.acc .bad:empty{display:none}
-.acc .code{font:700 21px ui-monospace,Menlo,Consolas,monospace;color:#ffe14d;text-align:center;border:1px dashed #8d7f35;padding:14px 4px;margin:0 0 12px;user-select:all;-webkit-user-select:all}
-.acc .who{color:#fff;overflow-wrap:anywhere}
-.acc .danger{color:#ff8b95;border-color:#74384a}
-`;
 
 const FIELDS = {
   email: ['Email address', { type: 'email', name: 'email', autocomplete: 'username', maxLength: 254, spellcheck: false, autocapitalize: 'none', required: true }],
@@ -34,34 +14,11 @@ const FIELDS = {
   code: ['Recovery code', { name: 'code', autocomplete: 'off', maxLength: 30, spellcheck: false, autocapitalize: 'characters', required: true }],
 };
 
-let box = null;
-let locked = false; // the window has to stay: something is on its way, or a code must be read
-const el = (tag, props = {}, ...children) => {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-};
-export const accountOpen = () => !!box && box.open;
-
 export function openAccount() {
-  if (!box) {
-    document.head.append(el('style', { textContent: STYLE }));
-    box = el('dialog', { className: 'acc' });
-    // The game listens on the window. What happens in here stays in here.
-    for (const type of ['keydown', 'keyup', 'click', 'mousedown', 'mousemove']) box.addEventListener(type, e => e.stopPropagation());
-    box.addEventListener('close', () => {
-      if (locked) { box.showModal(); return; } // some browsers let a second Escape through
-      box.replaceChildren(); canvas.focus();
-    });
-    document.body.append(box);
-  }
   // Somebody with progress and no account is most likely here to keep it, somebody without wants theirs back
-  if (account() && cloudStatus() !== 'expired') showAccount(); else if (!account() && hasGuestProgress()) showSignup(); else showLogin();
-  if (!box.open) box.showModal();
-  // On a phone the keyboard would jump up and hide the explanation
-  if (matchMedia('(hover: none)').matches) document.activeElement.blur();
+  openWindow(account() && cloudStatus() !== 'expired' ? () => showAccount() : !account() && hasGuestProgress() ? showSignup : showLogin);
 }
-const close = () => { locked = false; box.close(); };
+const close = closeWindow;
 
 // One screen: a heading, a few words, fields, a main button and smaller ones
 // sticky: only its own buttons close it, not Escape
@@ -87,20 +44,19 @@ function screen({ title, words = '', fields = [], tick = null, go = null, run = 
       if (button.disabled) return;
       bad.textContent = '';
       button.disabled = true; button.textContent = 'One moment...';
-      locked = true; // closing now could hide a recovery code nobody gets to see again
+      win.locked = true; // closing now could hide a recovery code nobody gets to see again
       const values = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value]));
       let result;
       try { result = await run(values, box2 ? box2.checked : false); } catch (err) { console.error(err); result = { ok: false }; }
-      if (form.isConnected) locked = sticky;
+      if (form.isConnected) win.locked = sticky;
       if (result && !result.ok) { bad.textContent = result.message || 'That did not work. Try again.'; button.disabled = false; button.textContent = go; }
     });
   }
   const rows = el('div', { className: 'row' });
   for (const [label, act, danger] of others) rows.append(el('button', { type: 'button', textContent: label, className: danger ? 'danger' : '', onclick: act }));
   if (others.length) form.append(rows);
-  locked = sticky;
-  box.oncancel = (e) => { if (locked) e.preventDefault(); };
-  box.replaceChildren(form);
+  win.locked = sticky;
+  win.box.replaceChildren(form);
   return { bad, form };
 }
 

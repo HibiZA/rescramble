@@ -5,6 +5,7 @@ import {
 } from './gameconfig.js';
 import { createBullet, createPowerUp, createEnemy, SHIPS } from './entities.js';
 import { keys, touch, mouse, queued, clearQueued } from './input.js';
+import { settings } from './settings.js';
 import { spawnParticles, spawnExplosion, spawnRing, spawnPopup } from './effects.js';
 import {
   sfxShoot, sfxRocket, sfxExplosion, sfxPowerup, sfxBomb, sfxFuelWarning, sfxFuelPickup,
@@ -139,9 +140,10 @@ export function updatePlayer(p, world, coopMode, players) {
     if (!ix && !ia) {
       // Fly toward the cursor or the thumb, faster the further out it is
       if (touch.steering) { ix = touch.x; ia = touch.y; }
-      else if (mouse.active) { ix = clamp(mouse.x * 2.6, -1, 1); ia = clamp(mouse.y * 2.6, -1, 1); }
+      else if (mouse.active) { const k = 2.6 * settings.steering / 100; ix = clamp(mouse.x * k, -1, 1); ia = clamp(mouse.y * k, -1, 1); }
     }
-    fire = !!(keys['Space'] || touch.fire || mouse.fire);
+    if (settings.invert) ia = -ia;
+    fire = !!(settings.autoFire || keys['Space'] || touch.fire || mouse.fire);
     ability = queued.ability;
     roll = queued.roll;
     queued.ability = false;

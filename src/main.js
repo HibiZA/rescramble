@@ -16,12 +16,15 @@ import { GameScene } from './gfx/scene.js';
 import * as ui from './ui.js';
 import * as bay from './ui-hangar.js';
 import {
-  sfxMenuSelect, sfxUpgrade, sfxDenied, sfxSkill, sfxRepair, sfxReroll, sfxRoute, sfxLaunch, sfxVictory, sfxVisitor, sfxCurse, setHangar, setEngine, setBiome, resumeAudio, startMusic, stopMusic, setMusicIntensity, toggleMute, isMuted,
+  sfxMenuSelect, sfxUpgrade, sfxDenied, sfxSkill, sfxRepair, sfxReroll, sfxRoute, sfxLaunch, sfxVictory, sfxVisitor, sfxCurse, setHangar, setEngine, setBiome, resumeAudio, startMusic, stopMusic, setMusicIntensity, setMuted, setVolumes, isMuted,
 } from './audio.js';
 import { submitScore, fetchScores, requestToken } from './leaderboard.js';
 import { account } from './storage.js';
 import { cloudStatus, watchCloud, syncNow, flushCloud, wasRunTaken } from './cloud.js';
-import { openAccount, accountOpen } from './ui-account.js';
+import { openAccount } from './ui-account.js';
+import { openSettings } from './ui-settings.js';
+import { windowOpen } from './dialog.js';
+import { settings, change, onSetting } from './settings.js';
 
 const TICK = 1000 / 60;     // fixed 60hz physics
 const LAUNCH_TIME = 0.9;    // seconds from the pad to the open sky
@@ -246,6 +249,11 @@ function takeDeal(i) {
   if (dealResult) setState('visitor');
 }
 
+function turnBack() {
+  sfxDenied();
+  goToMenu();
+  tell('Another device is already flying that run.');
+}
 let departure = 'clear'; // clear, asking the server, or taken: another device is already flying this run
 function launch() {
   if (!stillOurs()) return;
@@ -253,7 +261,12 @@ function launch() {
   if (account()) {
     departure = 'asking';
     wasRunTaken();
-    syncNow().then(() => { departure = wasRunTaken() ? 'taken' : 'clear'; });
+    const flight = world;
+    syncNow().then(() => {
+      departure = wasRunTaken() ? 'taken' : 'clear';
+      // The answer came after take-off: better a short flight than the same run twice
+      if (departure === 'taken' && world === flight && state !== 'launch') turnBack();
+    });
   } else departure = 'clear';
   sfxLaunch();
   setState('launch');
@@ -331,6 +344,16 @@ function goToMenu() {
   progress = loadProgress();
   refreshMenuScores();
   setState('menu');
+}
+
+const turnCamera = () => change('view', settings.view === 'chase' ? 'cockpit' : 'chase');
+function applySetting(key) {
+  if (key === 'sound') setMuted(!settings.sound);
+  else if (key === 'music' || key === 'effects') setVolumes(settings.music / 100, settings.effects / 100);
+  else if (key === 'view') scene.chase = settings.view === 'chase';
+  else if (key === 'graphics') scene.stage.setMode(settings.graphics);
+  else if (key === 'shake') scene.stage.shakeAmount = settings.shake / 100;
+  else if (key === 'softFlashes') scene.flashes = settings.softFlashes ? 0.25 : 1;
 }
 
 function openHelp() { helpFrom = state; helpPage = 0; setState('help'); }
@@ -467,16 +490,17 @@ for (const type of ['keydown', 'pointerup', 'touchend']) window.addEventListener
 
 // ── Input per state ──
 function handleInput() {
-  if (accountOpen()) return;
+  if (windowOpen()) return;
   const left = pressed('KeyA', 'ArrowLeft'), right = pressed('KeyD', 'ArrowRight');
-  if (pressed('KeyM') && state !== 'name') toggleMute();
-  if (pressed('KeyV') && (state === 'playing' || state === 'paused')) scene.chase = !scene.chase;
+  if (pressed('KeyM') && state !== 'name') change('sound', !settings.sound);
+  if (pressed('KeyV') && (state === 'playing' || state === 'paused')) turnCamera();
 
   switch (state) {
     case 'menu': {
       if (pressed('KeyL') || ui.hit(taps, ui.accountRect())) { sfxMenuSelect(); openAccount(); break; }
       if (pressed('KeyT') || ui.hit(taps, ui.menuRects.tree)) { openTree(); break; }
       if (pressed('KeyP') || ui.hit(taps, ui.menuRects.mode)) { pure = !pure; savePure(pure); menuScores = []; refreshMenuScores(); sfxMenuSelect(); break; }
+      if (pressed('KeyO') || ui.hit(taps, ui.settingsRect())) { sfxMenuSelect(); openSettings({ quiet: true }); break; }
       if (pressed('KeyH') || ui.hit(taps, ui.menuRects.help)) { openHelp(); break; }
       if (saved) {
         if (pressed('Enter') || ui.hit(taps, ui.menuRects.start)) { sfxMenuSelect(); continueRun(); }
@@ -528,7 +552,7 @@ function handleInput() {
     case 'launch':
       if (stateAge < LAUNCH_TIME) break;
       // No answer after a while means no connection, and that must not keep anybody on the ground
-      if (departure === 'taken') { sfxDenied(); goToMenu(); tell('Another device is already flying that run.'); }
+      if (departure === 'taken') turnBack();
       else if (departure === 'clear' || stateAge > 3) leaveHangar();
       break;
     case 'victory':
@@ -572,8 +596,9 @@ function handleInput() {
       else if (pressed('KeyR') || ui.hit(taps, ui.pausedRects.restart)) startGame(coopMode);
       else if (pressed('KeyH') || ui.hit(taps, ui.pausedRects.help)) openHelp();
       else if (pressed('KeyX') || ui.hit(taps, ui.pausedRects.end)) finishRun(true);
-      else if (ui.hit(taps, ui.pausedRects.view)) scene.chase = !scene.chase;
-      else if (ui.hit(taps, ui.pausedRects.sound)) toggleMute();
+      else if (pressed('KeyO') || ui.hit(taps, ui.pausedRects.settings)) { sfxMenuSelect(); openSettings(); }
+      else if (ui.hit(taps, ui.pausedRects.view)) turnCamera();
+      else if (ui.hit(taps, ui.pausedRects.sound)) change('sound', !settings.sound);
       break;
     case 'help':
       if ((right || ui.hit(taps, ui.helpRects.next)) && helpPage < ui.HELP_PAGES - 1) { helpPage++; sfxMenuSelect(); }
@@ -663,7 +688,7 @@ function frame() {
     case 'name': ui.renderNameEntry(run, nameInput, time); break;
     case 'scores': ui.renderLeaderboard(run, boardMode, boardScores, boardStatus, nameInput.trim(), time); break;
   }
-  if (showFps) ui.renderFps(fps);
+  if (showFps || settings.fps) ui.renderFps(fps);
   requestAnimationFrame(frame);
 }
 
@@ -688,6 +713,7 @@ async function boot() {
     document.getElementById('nogl').hidden = false;
     return;
   }
+  onSetting(applySetting);
   saved = loadRun();
   syncNow();
   refreshMenuScores();

@@ -1,11 +1,12 @@
 import { canvas, screenToGame } from './canvas.js';
+import { settings } from './settings.js';
 
 // ── Keyboard ──
 export const keys = {};
 const GAME_KEYS = new Set([
   'KeyA','KeyD','KeyW','KeyS','Space','Enter','Escape','KeyH','KeyB','KeyM','KeyR','KeyV','KeyQ','KeyE',
   'ArrowLeft','ArrowRight','ArrowUp','ArrowDown',
-  'KeyL','KeyT','KeyP','KeyF','KeyC','KeyX','KeyN',
+  'KeyL','KeyO','KeyT','KeyP','KeyF','KeyC','KeyX','KeyN',
   'Digit1','Digit2','Digit3','Digit4','Numpad1','Numpad2','Numpad3','Numpad4',
 ]);
 const fresh = new Set();  // keys pressed since the last frame
@@ -63,14 +64,15 @@ let stickId = null;
 function updateTouch(tl) {
   const { ability: abilityHeld, roll: rollHeld } = touch;
   touch.fire = touch.ability = touch.roll = false;
-  const dw = window.innerWidth, dh = window.innerHeight, reach = Math.min(dw, dh) * 0.13;
+  const dw = window.innerWidth, dh = window.innerHeight, reach = Math.min(dw, dh) * 0.13 / (settings.steering / 100);
+  const side = (t) => settings.leftHanded ? dw - t.clientX : t.clientX; // steering is on the low side
   let stick = null;
   for (const t of tl) {
     if (t.identifier === stickId) { stick = t; continue; }
-    if (stickId === null && t.clientX < dw * 0.5) { stickId = t.identifier; touch.origin = { x: t.clientX, y: t.clientY }; stick = t; continue; }
-    if (t.clientX < dw * 0.5) continue;
-    if (t.clientY > dh * 0.42 && t.clientY < dh * 0.6 && t.clientX > dw * 0.68) touch.ability = true;
-    else if (t.clientY > dh * 0.24 && t.clientY <= dh * 0.42 && t.clientX > dw * 0.68) touch.roll = true;
+    if (stickId === null && side(t) < dw * 0.5) { stickId = t.identifier; touch.origin = { x: t.clientX, y: t.clientY }; stick = t; continue; }
+    if (side(t) < dw * 0.5) continue;
+    if (t.clientY > dh * 0.42 && t.clientY < dh * 0.6 && side(t) > dw * 0.68) touch.ability = true;
+    else if (t.clientY > dh * 0.24 && t.clientY <= dh * 0.42 && side(t) > dw * 0.68) touch.roll = true;
     else touch.fire = true;
   }
   if (touch.ability && !abilityHeld) queued.ability = true;

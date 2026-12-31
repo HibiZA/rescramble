@@ -13,6 +13,7 @@ import { LANDSCAPES } from './routes.js';
 import { TAGS, UPGRADE_BY_ID, synergyWith } from './upgrades.js';
 import { popups } from './effects.js';
 import { touch } from './input.js';
+import { settings } from './settings.js';
 
 export const W = width(), H = height();
 export const INK = '#dfe8ff', MUTED = '#aebbdd', RED = '#ff5560', LOCK = '#3df6ff', GOLD = '#ffc53d', MINT = '#7dffc4', SCRAP = '#ffa868';
@@ -344,14 +345,15 @@ function drawTouchControls(b, p, world) {
   const pr = pauseRect(), bar = pr.w * 0.13;
   panel(pr.x, pr.y, pr.w, pr.h, { fill: 'rgba(10,16,36,0.72)', stroke: 'rgba(223,232,255,0.8)', line: 1.5, cut: 8 });
   for (const side of [-1, 1]) rect(pr.x + pr.w / 2 + side * bar * 1.15 - bar / 2, pr.y + pr.h * 0.28, bar, pr.h * 0.44, '#ffffff');
+  const side = (k) => b.left + vw * (settings.leftHanded ? 1 - k : k);
   if (touch.origin) {
     const o = screenToGame(touch.origin.x, touch.origin.y);
     circle(o.x, o.y, 46, INK, '', 0.3);
     circle(o.x + touch.x * 34, o.y - touch.y * 34, 18, INK, '', 0.6);
-  } else circle(b.left + vw * 0.2, b.top + vh * 0.76, 42, INK, 'STEER', 0.3);
-  circle(b.left + vw * 0.84, b.top + vh * 0.76, 42, INK, 'FIRE', 0.3);
-  circle(b.left + vw * 0.84, b.top + vh * 0.52, 32, '#ff9af6', 'B', canAffordAbility(p, world) ? 0.7 : 0.25);
-  circle(b.left + vw * 0.84, b.top + vh * 0.34, 32, '#ffffff', 'ROLL', p.rollCooldown <= 0 ? 0.6 : 0.2);
+  } else circle(side(0.2), b.top + vh * 0.76, 42, INK, 'STEER', 0.3);
+  circle(side(0.84), b.top + vh * 0.76, 42, INK, settings.autoFire ? 'AUTO' : 'FIRE', 0.3);
+  circle(side(0.84), b.top + vh * 0.52, 32, '#ff9af6', 'B', canAffordAbility(p, world) ? 0.7 : 0.25);
+  circle(side(0.84), b.top + vh * 0.34, 32, '#ffffff', 'ROLL', p.rollCooldown <= 0 ? 0.6 : 0.2);
 }
 
 // ── Upgrade pick ── three or four cards. Four sit in a square when the screen is narrow.
@@ -472,7 +474,7 @@ export function renderMenu(time, selected, progress, scores, saved, pure, threat
   if (scores && scores.length) scores.slice(0, 3).forEach((s, i) => scoreRow(s, i, 544 + i * 17, 17, INK, 0.8));
   else text('No scores yet.', W / 2, 548, 17, MUTED, { align: 'center' });
   const view = viewBounds();
-  if (touch.used) text('Left thumb steers    Right thumb fires', W / 2, 612, 18, INK, { align: 'center', alpha: 0.85 });
+  if (touch.used) text(settings.leftHanded ? 'Right thumb steers    Left thumb fires' : 'Left thumb steers    Right thumb fires', W / 2, 612, 18, INK, { align: 'center', alpha: 0.85 });
   else if (view.right - view.left < 600) text('WASD fly    Space fire    B ability    Shift roll    2 co-op', W / 2, 612, 17, INK, { align: 'center', alpha: 0.85 });
   else {
     text('Mouse or WASD to fly    Click or Space to fire    Right click or B for ability    Shift to roll', W / 2, 606, 17, INK, { align: 'center', alpha: 0.85 });
@@ -485,7 +487,14 @@ export function accountRect() {
   return { x: b.right - 174, y: b.top + 10, w: 164, h: 38 };
 }
 const CLOUD = { saved: ['SAVED', MINT], saving: ['SAVING', INK], offline: ['OFFLINE', GOLD], expired: ['SIGN IN AGAIN', RED] };
+export function settingsRect() {
+  const b = viewBounds();
+  return { x: b.left + 10, y: b.top + 10, w: 132, h: 38 };
+}
 export function renderAccount(who, status, time) {
+  const s = settingsRect();
+  panel(s.x, s.y, s.w, s.h, { fill: 'rgba(10,16,36,0.7)' });
+  text(touch.used ? 'SETTINGS' : 'O  SETTINGS', s.x + s.w / 2, s.y + s.h / 2 + 1, 19, MUTED, { align: 'center' });
   const r = accountRect();
   if (!who) {
     panel(r.x, r.y, r.w, r.h, { fill: 'rgba(10,16,36,0.7)' });
@@ -524,7 +533,7 @@ export const pausedRects = {
   resume: { x: 110, y: 270, w: 260, h: 50 },
   restart: { x: 110, y: 332, w: 126, h: 40 }, end: { x: 244, y: 332, w: 126, h: 40 },
   view: { x: 110, y: 382, w: 126, h: 40 }, sound: { x: 244, y: 382, w: 126, h: 40 },
-  help: { x: 110, y: 432, w: 260, h: 40 },
+  settings: { x: 110, y: 432, w: 126, h: 40 }, help: { x: 244, y: 432, w: 126, h: 40 },
 };
 export function renderPaused(time, muted, chase) {
   const key = (k, label) => touch.used ? label : `${k}  ${label}`;
@@ -534,7 +543,8 @@ export function renderPaused(time, muted, chase) {
   button(pausedRects.end, key('X', 'END RUN'), GOLD, false, time);
   button(pausedRects.view, key('V', chase ? 'COCKPIT' : 'CHASE'), INK, false, time);
   button(pausedRects.sound, key('M', muted ? 'UNMUTE' : 'MUTE'), INK, false, time);
-  button(pausedRects.help, key('H', 'HELP'), MUTED, false, time);
+  button(pausedRects.settings, key('O', 'SETTINGS'), INK, false, time);
+  button(pausedRects.help, key('H', 'HELP'), INK, false, time);
   text('Salvage you found is safe, whatever you choose.', W / 2, 498, 19, MUTED, { align: 'center' });
 }
 
@@ -667,7 +677,7 @@ export function renderHelp(page, muted) {
   let y = 44;
   if (page === 0) {
     head('CONTROLS', y); y += 34;
-    for (const [a, b] of [['Fly', 'Mouse, WASD or arrows'], ['Fire', 'Left click or Space'], ['Ability', 'Right click or B'], ['Barrel roll', 'Shift, Q or E'], ['Cockpit view', 'V'], ['Pause', touch.used ? 'Button, top right' : 'Esc'], ['Retry', 'R after you die'], ['Mute', 'M']]) { row(a, b, y); y += 24; }
+    for (const [a, b] of [['Fly', 'Mouse, WASD or arrows'], ['Fire', 'Left click or Space'], ['Ability', 'Right click or B'], ['Barrel roll', 'Shift, Q or E'], ['Cockpit view', 'V'], ['Settings', 'O on the menu or while paused'], ['Pause', touch.used ? 'Button, top right' : 'Esc'], ['Retry', 'R after you die'], ['Mute', 'M']]) { row(a, b, y); y += 24; }
     y += 18; head('FUEL IS EVERYTHING', y, GOLD); y += 34;
     for (const s of ['At zero you lose a life and switch to a reserve.', 'Kills and fuel cells refill it.', 'Abilities use a stored charge first.', 'With no charge, they burn 25% of your fuel.', 'Let a shot graze past you to gain fuel.']) { text(s, L, y, 20, '#cbd6f2'); y += 23; }
     y += 18; head('HAZARDS', y, '#ff8a1f'); y += 32;

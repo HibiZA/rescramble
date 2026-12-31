@@ -110,6 +110,8 @@ export class Stage {
     this.finish.renderToScreen = true;
 
     this.quality = 1;
+    this.mode = 'auto';        // auto finds the sharpest picture that runs smoothly, high and low stay put
+    this.shakeAmount = 1;
     this.shake = 0;
     this.slowFrames = 0;
     this.fastTime = 0;
@@ -157,8 +159,8 @@ export class Stage {
     const { camera } = this;
     let { x, y } = pose;
     if (this.shake > 0.05) {
-      x += (Math.random() - 0.5) * this.shake * 0.9;
-      y += (Math.random() - 0.5) * this.shake * 0.9;
+      x += (Math.random() - 0.5) * this.shake * 0.9 * this.shakeAmount;
+      y += (Math.random() - 0.5) * this.shake * 0.9 * this.shakeAmount;
       this.shake *= Math.exp(-dt * 8);
     } else this.shake = 0;
     camera.position.set(x, y, pose.z);
@@ -186,8 +188,15 @@ export class Stage {
 
   // Trade resolution for frame rate when the GPU can't keep up, and take it back
   // when it can. Each failed attempt to go sharper waits longer before the next.
+  setMode(mode) {
+    this.mode = mode;
+    const quality = mode === 'low' ? 0.55 : 1;
+    this.slowFrames = this.fastTime = 0;
+    this.raiseWait = 4;
+    if (quality !== this.quality) { this.quality = quality; this.resize(); }
+  }
   adapt(dt) {
-    if (document.hidden || dt > 0.25) return;
+    if (this.mode !== 'auto' || document.hidden || dt > 0.25) return;
     this.slowFrames = dt > 1 / 42 ? this.slowFrames + 1 : Math.max(0, this.slowFrames - 2);
     this.fastTime = dt < 1 / 54 ? this.fastTime + dt : Math.max(0, this.fastTime - dt * 4);
     if (this.slowFrames > 70 && this.quality > 0.6) {

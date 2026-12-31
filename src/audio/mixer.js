@@ -39,6 +39,8 @@ export function createMixer(ctx) {
   convolver.buffer = canyonEcho(ctx.sampleRate);
   convolver.connect(echoOut);
   const echo = make('BiquadFilter', { type: 'highpass', frequency: 170, Q: 0.5 }, convolver);
+  // Two ways in, so the echo of the music turns down with the music
+  const effectsEcho = make('Gain', {}, echo), musicEcho = make('Gain', {}, echo);
 
   const buses = {
     world: make('Gain', {}, bed),
@@ -47,6 +49,15 @@ export function createMixer(ctx) {
     music: make('Gain', {}, musicDuck),
     info: make('Gain', {}, limiter),
   };
+
+  // ── Volumes ── 0 to 1 as the player sets them. Squared, because that is how loudness feels.
+  // atOnce: before anything has been heard, so there is nothing to fade
+  function setVolumes(musicLevel, effectsLevel, atOnce = false) {
+    const now = ctx.currentTime;
+    const set = (nodes, level) => { for (const n of nodes) if (atOnce) n.gain.value = level * level; else n.gain.setTargetAtTime(level * level, now, 0.03); };
+    set([buses.music, musicEcho], musicLevel);
+    set([buses.world, buses.gun, buses.engine, buses.info, effectsEcho], effectsLevel);
+  }
 
   // ── Ducking ──
   // Pulls a gain down fast and lets it come back. A weaker duck never cuts a stronger one short.
@@ -110,7 +121,7 @@ export function createMixer(ctx) {
       const send = ctx.createGain();
       send.gain.value = wet * (1 + 2.2 * (1 - near));
       tail.connect(send);
-      send.connect(echo);
+      send.connect(bus === 'music' ? musicEcho : effectsEcho);
       nodes.push(send);
     }
     const voice = {
@@ -161,7 +172,7 @@ export function createMixer(ctx) {
   }
 
   return {
-    ctx, make, buses, echo, play, track, later, tick, stats, output,
+    ctx, make, buses, echo: musicEcho, setVolumes, play, track, later, tick, stats, output,
     duckMusic: (amount, hold, release = 0.18) => duck(musicDuck.gain, amount, hold, release),
     duckBed: (amount, hold, release = 0.12) => duck(bed.gain, amount, hold, release),
   };

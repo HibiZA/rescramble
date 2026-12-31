@@ -6,7 +6,7 @@ import { buildAhead } from './audio/bank.js';
 import { LANDSCAPE_COUNT } from './audio/music.js';
 
 let ctx = null, engine = null;
-let muted = false, musicWanted = false, hangarOpen = false, intensity = 0, biome = 0, resumedAt = -1e9;
+let muted = false, musicLevel = 1, effectsLevel = 1, musicWanted = false, hangarOpen = false, intensity = 0, biome = 0, resumedAt = -1e9;
 
 const supported = typeof window !== 'undefined' && !!(window.AudioContext || window.webkitAudioContext);
 
@@ -25,6 +25,7 @@ export function resumeAudio() {
   if (!ctx) {
     ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     engine = createEngine(ctx, { biome, intensity });
+    if (musicLevel !== 1 || effectsLevel !== 1) engine.mix.setVolumes(musicLevel, effectsLevel, true);
     if (musicWanted) engine.startMusic();
     if (hangarOpen) engine.setHangar(true);
     setInterval(() => { if (ctx.state === 'running') engine.tick(); }, 40);
@@ -42,16 +43,22 @@ function sync() {
     ctx.resume().catch(() => {}); // refused without a key press; the next one tries again
   }
 }
+// 0 to 1 each
+export function setVolumes(music, effects) {
+  if (music === musicLevel && effects === effectsLevel) return;
+  musicLevel = music; effectsLevel = effects;
+  engine?.mix.setVolumes(music, effects);
+}
 export function isMuted() { return muted; }
-export function toggleMute() {
-  muted = !muted;
+export function setMuted(on) {
+  if (on === muted) return;
+  muted = on;
   if (engine) {
     const gain = engine.mix.output.gain, now = ctx.currentTime;
     gain.cancelScheduledValues(now);
     gain.setTargetAtTime(muted ? 0 : 1, now, muted ? 0.02 : 0.05);
     if (muted) setTimeout(sync, 150); else sync();
   }
-  return muted;
 }
 
 // Builds the cached sounds in small slices while the title screen shows

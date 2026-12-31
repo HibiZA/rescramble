@@ -64,6 +64,7 @@ export class GameScene {
     this.buildCockpit();
 
     this.chase = true;
+    this.flashes = 1; // how strong full-screen flashes are
     this.time = 0;
     this.menuTime = 0;
     this.lights = [];
@@ -192,8 +193,8 @@ export class GameScene {
     const last = inGame && players.some(p => p.alive && p.lives === 1 && p.shieldHP <= 0);
     // Out of the hangar into full daylight, which then fades over the first moments of flight
     this.glare = inHangar ? Math.pow(clamp(((view.launch || 0) - 0.62) / 0.34, 0, 1), 1.6) : Math.max(0, this.glare - dt * 2.2);
-    u.uFlash.value = (inGame ? clamp(world.screenFlash / 10, 0, 1) * 0.28 : 0) + this.glare * 1.1;
-    u.uHurt.value = inGame ? world.hurtFlash / 24 : 0;
+    u.uFlash.value = ((inGame ? clamp(world.screenFlash / 10, 0, 1) * 0.28 : 0) + this.glare * 1.1) * this.flashes;
+    u.uHurt.value = inGame ? world.hurtFlash / 24 * (0.4 + 0.6 * this.flashes) : 0; // being hit always shows
     u.uDanger.value = last ? 0.16 + 0.12 * Math.sin(this.time * 5) : 0;
     u.uGold.value += ((overdrive ? 0.3 : 0) - u.uGold.value) * 0.1;
     u.uRush.value += ((overdrive ? 1 : 0) - u.uRush.value) * 0.06;

@@ -31,7 +31,7 @@ Shots bend slightly toward whatever is under the crosshair. A pale ring around a
 - After each one you get a breather and pick a card. Cards last until the run ends
 - Hazards strip all your upgrades on contact
 - After every boss you return to the hangar
-- Your progress is saved in the browser, and so is a run that is waiting in the hangar
+- Your progress is saved in the browser, and so is a run that is waiting in the hangar. An account is optional (`L` on the menu): it keeps both on the server, for use on every device
 - Two online leaderboards: with and without skills
 
 ### The Run
@@ -119,7 +119,16 @@ Three containers:
 - **backend** — Node/Express API with SQLite leaderboard
 - **caddy** — Reverse proxy with auto-HTTPS
 
-The backend stores scores in a persistent Docker volume. Nginx proxies `/api/` to the backend container.
+The backend stores its data in a persistent Docker volume (`scores_data`), in two files: `scores.db` for the leaderboard and `accounts.db` for accounts and saves. **Back up `accounts.db`, and never commit it**: it holds password hashes. Nginx proxies `/api/` to the backend container. Set `ALLOWED_ORIGINS` on the backend to the address the game is served from, or signing in is refused.
+
+### Accounts and Saves
+
+- An email address and a password. The server cannot send mail, so addresses are not verified and a recovery code, shown once, is the way back in without the password
+- The address is only used to sign in. It is never shown to other players
+- Passwords are hashed with scrypt, sessions and recovery codes are stored as hashes, the session cookie cannot be read by scripts
+- The browser keeps the working copy, so the game plays the same offline and without an account
+- When two devices have both been used, their progress is added together (`src/merge.js`): salvage, kills and wins add up, records keep the better one, skills are kept from both
+- The code is in `server/accounts.js`, `src/cloud.js` and `src/ui-account.js`
 
 ## Tech
 
@@ -129,6 +138,6 @@ The backend stores scores in a persistent Docker volume. Nginx proxies `/api/` t
 - Oxanium font, bundled under the SIL Open Font License
 - Web Audio API: synthesised sound effects and an adaptive score (`src/audio.js`, `src/audio/`)
 - Node.js + Express + better-sqlite3 (leaderboard API)
-- localStorage for local progression
+- localStorage for local progression, synced to the server for signed-in players
 - esbuild for bundling
 - Nginx + Caddy + Docker for deployment

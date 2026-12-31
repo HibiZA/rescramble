@@ -117,6 +117,7 @@ export const wallet = (world, progress) => world.pure ? Math.min(progress.salvag
 // One-time effects: at the start of a run, or right away when bought in a hangar.
 // Everything else is looked up in world.skills when it matters.
 export function applySkill(id, world, players) {
+  if (!SKILL_BY_ID[id]) return; // from a newer version of the game
   const { ship } = SKILL_BY_ID[id];
   if (ship !== undefined && ship !== players[0].shipType) return;
   world.skills[id] = true;

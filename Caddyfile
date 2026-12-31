@@ -2,6 +2,7 @@ rescramble.app {
 	reverse_proxy rescramble:80
 
 	header {
+		Strict-Transport-Security "max-age=31536000"
 		X-Frame-Options "SAMEORIGIN"
 		X-Content-Type-Options "nosniff"
 		X-XSS-Protection "1; mode=block"

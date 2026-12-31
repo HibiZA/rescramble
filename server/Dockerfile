@@ -6,7 +6,7 @@ WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm install --production
 
-COPY index.js db.js ./
+COPY *.js ./
 RUN mkdir -p /app/data && chown -R app:app /app
 
 USER app

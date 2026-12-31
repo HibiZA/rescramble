@@ -1,9 +1,10 @@
 import { SHIPS } from './entities.js';
 import { SPAWNING, THREAT } from './gameconfig.js';
 import { SKILL_BY_ID, canBuy } from './skills.js';
+import { set, keyFor, readRaw, writeRaw, account } from './storage.js';
 // ── Progress Tracking (localStorage) ──
 
-const STORAGE_KEY = 'vibetext-progress';
+export const PROGRESS = 'vibetext-progress';
 
 function defaultProgress() {
   return {
@@ -19,9 +20,10 @@ function defaultProgress() {
   };
 }
 
-export function loadProgress() {
+// who: whose progress, normally the pilot who is signed in, null for the one without an account
+export function loadProgress(who = account()) {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = readRaw(keyFor(PROGRESS, who));
     if (!raw) return defaultProgress();
     const data = JSON.parse(raw);
     // Validate / fill missing fields
@@ -34,7 +36,8 @@ export function loadProgress() {
       data.unlockedShips = def.unlockedShips;
     }
     for (const key of ['salvage', 'wins', 'bestLandscape']) if (!Number.isFinite(data[key]) || data[key] < 0) data[key] = 0;
-    data.skills = Array.isArray(data.skills) ? data.skills.filter(id => SKILL_BY_ID[id]) : [];
+    // Skills this version does not know stay in the list: a newer one bought them, and this must not lose them
+    data.skills = Array.isArray(data.skills) ? data.skills.filter(id => typeof id === 'string') : [];
     // Ship 0 must always be unlocked
     if (!data.unlockedShips.includes(0)) data.unlockedShips.unshift(0);
     return data;
@@ -43,13 +46,9 @@ export function loadProgress() {
   }
 }
 
-function saveProgress(data) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-  } catch (e) {
-    // Storage full or unavailable - silently fail
-  }
-}
+const saveProgress = (data, who) => set(PROGRESS, JSON.stringify(data), who);
+// From the server: does not count as a change to send back
+export function importProgress(data, who) { return writeRaw(keyFor(PROGRESS, who), JSON.stringify({ ...defaultProgress(), ...data })); }
 
 function checkUnlocks(progress) {
   const newlyUnlocked = [];
@@ -93,13 +92,13 @@ export function updateProgress(players, world) {
 }
 
 // ── Salvage and skills ── always read and written fresh, so two open tabs cannot undo each other
-export function changeProgress(edit) {
-  const progress = loadProgress();
+export function changeProgress(edit, who = account()) {
+  const progress = loadProgress(who);
   edit(progress);
-  saveProgress(progress);
+  saveProgress(progress, who);
   return progress;
 }
-export const addSalvage = (n) => changeProgress(p => { p.salvage = Math.max(0, p.salvage + n); });
+export const addSalvage = (n, who) => changeProgress(p => { p.salvage = Math.max(0, p.salvage + n); }, who);
 export function buySkill(id) {
   return changeProgress(p => {
     const skill = SKILL_BY_ID[id];

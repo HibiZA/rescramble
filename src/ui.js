@@ -427,9 +427,9 @@ export const menuRects = {
 };
 
 // saved: the run waiting in the hangar, or null. pure: skill tree switched off for the next run.
-export function renderMenu(time, selected, progress, scores, saved, pure, threat, scrapArmed) {
+export function renderMenu(time, selected, progress, scores, saved, pure, threat, scrapArmed, note) {
   const ship = SHIPS[selected], unlocked = progress.unlockedShips.includes(selected);
-  text('Four landscapes. Four bosses. One way home.', W / 2, 150, 22, INK, { align: 'center' });
+  text(note || 'Four landscapes. Four bosses. One way home.', W / 2, 150, 22, note ? GOLD : INK, { align: 'center' });
 
   if (saved) {
     const own = SHIPS[saved.players[0].shipType || 0], { world } = saved;
@@ -478,6 +478,24 @@ export function renderMenu(time, selected, progress, scores, saved, pure, threat
     text('Mouse or WASD to fly    Click or Space to fire    Right click or B for ability    Shift to roll', W / 2, 606, 17, INK, { align: 'center', alpha: 0.85 });
     text('2 co-op    V cockpit view    M mute', W / 2, 624, 17, INK, { align: 'center', alpha: 0.85 });
   }
+}
+// Top right corner of the menu: an offer to keep progress online, never a must. Or who is signed in and whether all is saved.
+export function accountRect() {
+  const b = viewBounds();
+  return { x: b.right - 174, y: b.top + 10, w: 164, h: 38 };
+}
+const CLOUD = { saved: ['SAVED', MINT], saving: ['SAVING', INK], offline: ['OFFLINE', GOLD], expired: ['SIGN IN AGAIN', RED] };
+export function renderAccount(who, status, time) {
+  const r = accountRect();
+  if (!who) {
+    panel(r.x, r.y, r.w, r.h, { fill: 'rgba(10,16,36,0.7)' });
+    text(touch.used ? 'SAVE ONLINE' : 'L  SAVE ONLINE', r.x + r.w / 2, r.y + r.h / 2 + 1, 19, MUTED, { align: 'center' });
+    return;
+  }
+  const [label, color] = CLOUD[status] || CLOUD.saving;
+  panel(r.x, r.y, r.w, r.h, { fill: 'rgba(10,16,36,0.85)', stroke: color });
+  text('ONLINE SAVE', r.x + 12, r.y + 13, 17, '#ffffff'); // not the address: people stream and share screens
+  text(label, r.x + 12, r.y + 28, 13.5, color);
 }
 export const scrapRunRect = { x: 90, y: 378, w: 300, h: 24 };
 

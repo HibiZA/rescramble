@@ -1,14 +1,17 @@
 const crypto = require('crypto');
 const express = require('express');
 const { insertScore, getTopScores, isDuplicate } = require('./db');
+const accounts = require('./accounts');
 
 const app = express();
 
-// ── Request size limit ──
-app.use(express.json({ limit: '1kb' }));
+app.disable('x-powered-by');
 
-// ── Trust proxy (behind nginx) ──
-app.set('trust proxy', 1);
+// ── Trust proxy ──
+// nginx is always in front, and in production Caddy or a tunnel in front of that. All of them
+// sit on private addresses, so the first public one from the right is the player. Counting
+// hops instead made every player look like the same one.
+app.set('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
 
 // ── Origin check ──
 const ALLOWED_ORIGINS = new Set(
@@ -30,6 +33,12 @@ function checkOrigin(req, res, next) {
   }
   return res.status(403).json({ error: 'Forbidden' });
 }
+
+// ── Accounts and saves ── they set their own size limits
+app.use('/api', accounts(checkOrigin));
+
+// ── Request size limit ──
+app.use(express.json({ limit: '1kb' }));
 
 // ── Rate limiting (in-memory, per IP) ──
 const submitLog = new Map();
@@ -138,10 +147,6 @@ app.post('/api/scores', checkOrigin, rateLimit, (req, res) => {
   const tokenData = activeTokens.get(token);
   if (!tokenData) {
     return res.status(401).json({ error: 'Invalid or already used token' });
-  }
-
-  if (tokenData.ip !== req.ip) {
-    return res.status(401).json({ error: 'Token mismatch' });
   }
 
   // Consume the token (single-use)

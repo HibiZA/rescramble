@@ -5,7 +5,7 @@ export const keys = {};
 const GAME_KEYS = new Set([
   'KeyA','KeyD','KeyW','KeyS','Space','Enter','Escape','KeyH','KeyB','KeyM','KeyR','KeyV','KeyQ','KeyE',
   'ArrowLeft','ArrowRight','ArrowUp','ArrowDown',
-  'KeyT','KeyP','KeyF','KeyC','KeyX','KeyN',
+  'KeyL','KeyT','KeyP','KeyF','KeyC','KeyX','KeyN',
   'Digit1','Digit2','Digit3','Digit4','Numpad1','Numpad2','Numpad3','Numpad4',
 ]);
 const fresh = new Set();  // keys pressed since the last frame

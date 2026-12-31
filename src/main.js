@@ -7,7 +7,7 @@ import { clearEffects, updateEffects } from './effects.js';
 import { stepWorld } from './sim.js';
 import { rollUpgrades, applyUpgrade, cardsLeft, UPGRADE_BY_ID } from './upgrades.js';
 import { loadProgress, updateProgress, addSalvage, buySkill, changeProgress, loadPure, savePure, loadThreat, saveThreat, maxThreat, loadName, saveName } from './progress.js';
-import { saveRun, loadRun, clearRun, holdsRun } from './savedrun.js';
+import { saveRun, loadRun, clearRun, holdsRun, strangeRun } from './savedrun.js';
 import { SKILL_BY_ID, applySkill, skillSet, canBuy, wallet, prices } from './skills.js';
 import { rollRoutes, addRoute } from './routes.js';
 import { VISITORS, rollVisitor, dealOpen } from './visitors.js';
@@ -19,6 +19,9 @@ import {
   sfxMenuSelect, sfxUpgrade, sfxDenied, sfxSkill, sfxRepair, sfxReroll, sfxRoute, sfxLaunch, sfxVictory, sfxVisitor, sfxCurse, setHangar, setEngine, setBiome, resumeAudio, startMusic, stopMusic, setMusicIntensity, toggleMute, isMuted,
 } from './audio.js';
 import { submitScore, fetchScores, requestToken } from './leaderboard.js';
+import { account } from './storage.js';
+import { cloudStatus, watchCloud, syncNow, flushCloud, wasRunTaken } from './cloud.js';
+import { openAccount, accountOpen } from './ui-account.js';
 
 const TICK = 1000 / 60;     // fixed 60hz physics
 const LAUNCH_TIME = 0.9;    // seconds from the pad to the open sky
@@ -66,7 +69,13 @@ let boardScores = [];
 let boardStatus = 'idle';
 let boardMode = 'skills';
 
-function setState(next) { state = next; stateAge = 0; }
+let menuNote = { text: '', at: -99 }; // said once on the menu
+const tell = (text) => { menuNote = { text, at: time }; };
+
+function setState(next) {
+  if (next === 'menu') saved = loadRun(); // it may have changed since the menu was last open
+  state = next; stateAge = 0;
+}
 const modeName = (isPure) => isPure ? 'pure' : 'skills';
 function refreshMenuScores() {
   const mode = modeName(pure);
@@ -76,6 +85,7 @@ const unlocked = () => progress.unlockedShips.includes(selectedShip);
 
 function startGame(coop) {
   bankSalvage(); // from a run given up halfway
+  if (strangeRun()) { goToMenu(); tell('A run from your other device is waiting in the hangar.'); return; }
   clearRun();
   saved = null;
   progress = loadProgress();
@@ -86,6 +96,7 @@ function startGame(coop) {
   players = [createPlayer(0, coop ? 160 : 226, 130, selectedShip)];
   if (coop) players.push(createPlayer(1, 292, 130, 0));
   world = createWorld({ skills: skillSet(progress.skills), pure, threat });
+  world.owner = account();
   startRun(world, players);
   takeOff();
 }
@@ -106,14 +117,31 @@ function takeOff() {
 // Salvage is yours the moment you pick it up. This writes it down.
 function bankSalvage() {
   if (!world || world.salvage === world.banked) return;
-  progress = addSalvage(world.salvage - world.banked);
+  // To whoever was flying, even if somebody else has signed in from another tab since
+  addSalvage(world.salvage - world.banked, world.owner);
+  progress = loadProgress();
   world.banked = world.salvage;
 }
-window.addEventListener('pagehide', bankSalvage);
+// Not the same pilot any more: this run ends here, its salvage goes to its owner
+function pilotLeft() {
+  if (!world || (world.owner ? world.owner.id : '') === (account() ? account().id : '')) return false;
+  goToMenu();
+  return true;
+}
+window.addEventListener('pagehide', () => { bankSalvage(); flushCloud(); });
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) return;
   bankSalvage();
+  flushCloud();
   if (state === 'playing' && deathTimer < 0) setState('paused'); // a call, another app, another tab
+});
+
+// Something came in from the server, or somebody signed in or out
+watchCloud((fresh) => {
+  if (!fresh || pilotLeft()) return;
+  progress = loadProgress();
+  threat = Math.min(threat, maxThreat(progress));
+  if (state === 'menu') saved = loadRun();
 });
 
 function spend(amount) {
@@ -154,12 +182,19 @@ function hangarSound() {
   setBiome(world.route.landscape);
   setHangar(true);
 }
-const keepRun = (fresh) => saveRun({ world, players, coop: coopMode, hangar: stay }, fresh);
+const keepRun = (fresh) => {
+  // Somebody else's run came in while this one was in the air. There is one hangar: theirs is closed, and counted.
+  const other = fresh ? strangeRun() : null;
+  if (other && other.id !== opened) progress = updateProgress(other.players, other.world).progress;
+  saveRun({ world, players, coop: coopMode, hangar: stay }, fresh);
+};
+let opened = ''; // the saved run that was continued last, it is ours to replace
 // Another tab has opened this run since: it lives there now
 function stillOurs() {
   if (holdsRun()) return true;
   sfxDenied();
   goToMenu();
+  tell('That run is open on another device or in another tab.');
   return false;
 }
 function repair() {
@@ -211,9 +246,15 @@ function takeDeal(i) {
   if (dealResult) setState('visitor');
 }
 
+let departure = 'clear'; // clear, asking the server, or taken: another device is already flying this run
 function launch() {
   if (!stillOurs()) return;
   clearRun();
+  if (account()) {
+    departure = 'asking';
+    wasRunTaken();
+    syncNow().then(() => { departure = wasRunTaken() ? 'taken' : 'clear'; });
+  } else departure = 'clear';
   sfxLaunch();
   setState('launch');
 }
@@ -229,11 +270,13 @@ function leaveHangar() {
 function continueRun() {
   saved = loadRun(); // as it is now, not as it was when the menu opened
   if (!saved) { sfxDenied(); return; }
+  opened = saved.id;
   ({ world, players, coop: coopMode, hangar: stay } = saved);
   saved = null;
   routeIndex = 0;
   progress = loadProgress();
   // Retry after this run means this ship and these rules again
+  world.owner = account();
   selectedShip = players[0].shipType || 0;
   pure = world.pure;
   if (!pure) threat = Math.min(world.threat, maxThreat(progress));
@@ -241,6 +284,7 @@ function continueRun() {
   addRoute(world, stay);
   hangarSound();
   keepRun(true);
+  syncNow(); // so other devices know it is being flown here
   setState('hangar');
   if (stay.offer) { offerBonus(world); openOffer('hangar', stay.offer); } // paid for, not picked yet
 }
@@ -251,8 +295,7 @@ function scrapSaved() {
   if (time - scrapArmed > 4) { scrapArmed = time; return; }
   scrapArmed = -9;
   saved = loadRun();
-  if (saved) progress = updateProgress(saved.players, saved.world).progress;
-  clearRun();
+  if (saved) { progress = updateProgress(saved.players, saved.world).progress; clearRun(saved); }
   saved = null;
 }
 
@@ -424,12 +467,14 @@ for (const type of ['keydown', 'pointerup', 'touchend']) window.addEventListener
 
 // ── Input per state ──
 function handleInput() {
+  if (accountOpen()) return;
   const left = pressed('KeyA', 'ArrowLeft'), right = pressed('KeyD', 'ArrowRight');
   if (pressed('KeyM') && state !== 'name') toggleMute();
   if (pressed('KeyV') && (state === 'playing' || state === 'paused')) scene.chase = !scene.chase;
 
   switch (state) {
     case 'menu': {
+      if (pressed('KeyL') || ui.hit(taps, ui.accountRect())) { sfxMenuSelect(); openAccount(); break; }
       if (pressed('KeyT') || ui.hit(taps, ui.menuRects.tree)) { openTree(); break; }
       if (pressed('KeyP') || ui.hit(taps, ui.menuRects.mode)) { pure = !pure; savePure(pure); menuScores = []; refreshMenuScores(); sfxMenuSelect(); break; }
       if (pressed('KeyH') || ui.hit(taps, ui.menuRects.help)) { openHelp(); break; }
@@ -481,7 +526,10 @@ function handleInput() {
       break;
     }
     case 'launch':
-      if (stateAge >= LAUNCH_TIME) leaveHangar();
+      if (stateAge < LAUNCH_TIME) break;
+      // No answer after a while means no connection, and that must not keep anybody on the ground
+      if (departure === 'taken') { sfxDenied(); goToMenu(); tell('Another device is already flying that run.'); }
+      else if (departure === 'clear' || stateAge > 3) leaveHangar();
       break;
     case 'victory':
       if (stateAge < 0.8) break; // let it land
@@ -602,7 +650,7 @@ function frame() {
   const b = viewBounds();
   ctx.clearRect(b.left, b.top, b.right - b.left, b.bottom - b.top);
   switch (state) {
-    case 'menu': ui.renderMenu(time, selectedShip, progress, menuScores, saved, pure, maxThreat(progress) ? threat : null, time - scrapArmed < 4); break;
+    case 'menu': ui.renderMenu(time, selectedShip, progress, menuScores, saved, pure, maxThreat(progress) ? threat : null, time - scrapArmed < 4, time - menuNote.at < 8 ? menuNote.text : ''); ui.renderAccount(account(), cloudStatus(), time); break;
     case 'hangar': bay.renderHangar(world, players, stay, routeIndex, progress, prices(world), time); break;
     case 'visitor': bay.renderVisitor(VISITORS[stay.visitor.id], deals, dealIndex, dealResult, wallet(world, progress), time, stateAge); break;
     case 'tree': bay.renderTree(progress, treePage, treeSkill, bought && { id: bought.id, age: time - bought.at }, treeFrom === 'hangar' ? world.pure : pure, time); break;
@@ -622,7 +670,7 @@ function frame() {
 // Live state for automated tests and the browser console (import('/src/main.js'))
 export const inspect = {
   get state() { return state; }, get stateAge() { return stateAge; }, get world() { return world; }, get players() { return players; },
-  get scene() { return scene; }, get run() { return run; }, get offers() { return offers; }, get stay() { return stay; }, get deals() { return deals; }, get progress() { return progress; }, get saved() { return saved; }, get fps() { return fps; },
+  get scene() { return scene; }, get run() { return run; }, get offers() { return offers; }, get stay() { return stay; }, get deals() { return deals; }, get progress() { return progress; }, get saved() { return saved; }, get cloud() { return cloudStatus(); }, get account() { return account(); }, get fps() { return fps; },
 };
 
 async function boot() {
@@ -641,6 +689,7 @@ async function boot() {
     return;
   }
   saved = loadRun();
+  syncNow();
   refreshMenuScores();
   lastFrame = performance.now();
   frame();
